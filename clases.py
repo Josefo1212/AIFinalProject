@@ -18,6 +18,18 @@ from scipy.optimize import least_squares
 from sklearn.ensemble import RandomForestRegressor
 
 
+def resolve_device(device: str | torch.device | None = None) -> torch.device:
+    """Devuelve el dispositivo pedido o el mejor disponible.
+
+    Con ``device=None`` se usa CUDA si está disponible y, si no, CPU. Para
+    forzar un dispositivo concreto basta pasar ``device="cuda"`` o
+    ``device="cpu"``.
+    """
+    if device is None:
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(device)
+
+
 class FermentationModel:
     """Modelo cinético de fermentación alcohólica por lotes.
 
@@ -330,6 +342,7 @@ class NeuralTrainer:
         val_every: int = 25,
         patience: int = 500,
         min_delta: float = 1e-9,
+        device: str | torch.device | None = None,
     ) -> None:
         """Configura el entrenamiento sin ejecutarlo todavía.
 
@@ -338,7 +351,12 @@ class NeuralTrainer:
         aplica parada temprana tras ``patience`` épocas sin mejora. Esa
         validación es la que decide las épocas efectivas; nunca se usa la
         prueba para seleccionar hiperparámetros.
+
+        ``device=None`` usa CUDA si está disponible y CPU en caso contrario.
+        La red se crea en CPU y luego se mueve, de modo que la inicialización
+        aleatoria sigue dependiendo solo de ``seed`` y no del dispositivo.
         """
+        self.device = resolve_device(device)
         self.model = model
         self.normalizer = normalizer
         self.physics = bool(physics)
@@ -380,10 +398,14 @@ class NeuralTrainer:
         self.lbfgs_max_iter = int(lbfgs_max_iter)
         self.verbose = bool(verbose)
         self.dtype = torch.float64
-        self.scales = torch.tensor(self.normalizer.scales, dtype=self.dtype)
+        self.scales = torch.tensor(
+            self.normalizer.scales, dtype=self.dtype, device=self.device
+        )
         # Factores T_max / escala para pasar de derivadas físicas a normalizadas.
         self.inv_factors = torch.tensor(
-            self.normalizer.t_max / self.normalizer.scales, dtype=self.dtype
+            self.normalizer.t_max / self.normalizer.scales,
+            dtype=self.dtype,
+            device=self.device,
         )
         self.net: FermentationNet
         self.log_params: dict[str, torch.nn.Parameter]
@@ -400,7 +422,7 @@ class NeuralTrainer:
             width=self.width,
             positive=self.physics,
         )
-        self.net.to(dtype=self.dtype)
+        self.net.to(device=self.device, dtype=self.dtype)
 
         rng = np.random.default_rng(self.seed)
         self.log_params = {}
@@ -411,7 +433,11 @@ class NeuralTrainer:
             valor_inicial = nominal * factor
             self.initial_params[nombre] = valor_inicial
             self.log_params[nombre] = torch.nn.Parameter(
-                torch.tensor(np.log(valor_inicial), dtype=self.dtype)
+                torch.tensor(
+                    np.log(valor_inicial),
+                    dtype=self.dtype,
+                    device=self.device,
+                )
             )
 
         self._initialize_output_bias()
@@ -438,7 +464,9 @@ class NeuralTrainer:
         ultima_capa = self.net.backbone[-1]
         assert isinstance(ultima_capa, torch.nn.Linear)
         with torch.no_grad():
-            ultima_capa.bias.copy_(torch.tensor(sesgo, dtype=self.dtype))
+            ultima_capa.bias.copy_(
+                torch.tensor(sesgo, dtype=self.dtype, device=self.device)
+            )
 
     def _current_params(self) -> dict[str, Any]:
         """Construye el diccionario de constantes, incluidas las aprendidas."""
@@ -486,7 +514,9 @@ class NeuralTrainer:
         if self.physics and lam_efectiva > 0.0:
             perdida_fisica = self._physics_loss()
         else:
-            perdida_fisica = torch.zeros((), dtype=self.dtype)
+            perdida_fisica = torch.zeros(
+                (), dtype=self.dtype, device=self.device
+            )
         total = perdida_datos + perdida_ci + lam_efectiva * perdida_fisica
         partes = (
             float(total.detach()),
@@ -580,26 +610,30 @@ class NeuralTrainer:
         self.t_data = torch.tensor(
             self.normalizer.transform_t(tiempos).reshape(-1, 1),
             dtype=self.dtype,
+            device=self.device,
         )
         self.y_data = torch.tensor(
             self.normalizer.transform_y(observaciones),
             dtype=self.dtype,
+            device=self.device,
         )
         inicial = np.array([[
             self.model.params["X0"],
             self.model.params["S0"],
             self.model.params["P0"],
         ]])
-        self.t_ci = torch.zeros((1, 1), dtype=self.dtype)
+        self.t_ci = torch.zeros((1, 1), dtype=self.dtype, device=self.device)
         self.y_ci = torch.tensor(
             self.normalizer.transform_y(inicial),
             dtype=self.dtype,
+            device=self.device,
         )
         self.t_col = torch.linspace(
             0.0,
             1.0,
             self.n_collocation,
             dtype=self.dtype,
+            device=self.device,
         ).reshape(-1, 1)
         self.t_col.requires_grad_(True)
 
@@ -616,10 +650,12 @@ class NeuralTrainer:
             self.t_val = torch.tensor(
                 self.normalizer.transform_t(t_val).reshape(-1, 1),
                 dtype=self.dtype,
+                device=self.device,
             )
             self.y_val = torch.tensor(
                 self.normalizer.transform_y(y_val),
                 dtype=self.dtype,
+                device=self.device,
             )
 
         parametros = list(self.net.parameters()) + list(self.log_params.values())
@@ -701,9 +737,10 @@ class NeuralTrainer:
         t_norm = torch.tensor(
             self.normalizer.transform_t(tiempos).reshape(-1, 1),
             dtype=self.dtype,
+            device=self.device,
         )
         self.net.eval()
-        pred_norm = self.net(t_norm).cpu().numpy()
+        pred_norm = self.net(t_norm).detach().cpu().numpy()
         return self.normalizer.inverse_y(pred_norm)
 
     @property
@@ -733,6 +770,7 @@ class NeuralTrainer:
             self.normalizer.t_max,
             n,
             dtype=self.dtype,
+            device=self.device,
         ).reshape(-1, 1)
         tiempos.requires_grad_(True)
         t_norm = tiempos / self.normalizer.t_max

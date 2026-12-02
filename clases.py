@@ -10,7 +10,11 @@ from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
+import pandas as pd
+import torch
 from scipy.integrate import solve_ivp
+from scipy.optimize import least_squares
+from sklearn.ensemble import RandomForestRegressor
 
 
 class FermentationModel:
@@ -191,3 +195,660 @@ class SyntheticDataGenerator:
             self.model.params["P0"],
         ])
         return t, y
+
+
+# ---------------------------------------------------------------------------
+# Parte 2: normalización, redes neuronales, ajuste mecanicista y evaluación
+# ---------------------------------------------------------------------------
+
+
+class Normalizer:
+    """Normaliza tiempo y concentraciones para entrenar los modelos.
+
+    El tiempo se divide por ``T_max = t_total``. Cada concentración se divide
+    por una escala positiva: para ``X`` y ``P`` se usa el máximo observado (con
+    un mínimo de seguridad) y para ``S`` se usa ``S0``. No se resta un mínimo,
+    de modo que la transformación inversa es una simple multiplicación.
+    """
+
+    def __init__(
+        self,
+        model: FermentationModel,
+        y_obs: np.ndarray | None = None,
+        min_scale: float = 1.0,
+    ) -> None:
+        """Calcula las escalas a partir de las observaciones o de la curva limpia."""
+        self.model = model
+        self.t_max = float(model.params["t_total"])
+        self.min_scale = float(min_scale)
+        if y_obs is None:
+            t_limpio = np.linspace(0.0, self.t_max, 300)
+            y_obs = model.simulate(t_limpio)
+        observado = np.asarray(y_obs, dtype=float)
+        if observado.ndim != 2 or observado.shape[1] != 3:
+            raise ValueError("y_obs debe tener forma (n, 3) con columnas X, S y P.")
+        self.x_scale = max(float(np.max(observado[:, 0])), self.min_scale)
+        self.s_scale = max(float(model.params["S0"]), self.min_scale)
+        self.p_scale = max(float(np.max(observado[:, 2])), self.min_scale)
+        self.scales = np.array([self.x_scale, self.s_scale, self.p_scale])
+
+    def transform_t(self, t: np.ndarray) -> np.ndarray:
+        """Devuelve el tiempo normalizado ``t / T_max``."""
+        return np.asarray(t, dtype=float) / self.t_max
+
+    def transform_y(self, y: np.ndarray) -> np.ndarray:
+        """Divide cada columna de concentraciones por su escala."""
+        return np.asarray(y, dtype=float) / self.scales
+
+    def inverse_y(self, y_norm: np.ndarray) -> np.ndarray:
+        """Recupera concentraciones en g/L multiplicando por las escalas."""
+        return np.asarray(y_norm, dtype=float) * self.scales
+
+    def derivative_factor(self) -> np.ndarray:
+        """Devuelve ``escala / T_max`` por variable para la regla de la cadena."""
+        return self.scales / self.t_max
+
+
+class FermentationNet(torch.nn.Module):
+    """MLP que mapea tiempo normalizado a las tres concentraciones.
+
+    Los pesos se inicializan con Xavier. Si ``positive=True``, la salida pasa
+    por Softplus y queda estrictamente positiva; si es ``False``, la salida es
+    lineal y puede tomar valores negativos, como en un MLP estándar.
+    """
+
+    def __init__(
+        self,
+        hidden_layers: int = 3,
+        width: int = 64,
+        positive: bool = True,
+    ) -> None:
+        """Construye el MLP con ``hidden_layers`` capas ocultas de ancho ``width``."""
+        super().__init__()
+        if hidden_layers < 1:
+            raise ValueError("hidden_layers debe ser al menos 1.")
+        if width < 1:
+            raise ValueError("width debe ser positivo.")
+
+        capas: list[torch.nn.Module] = []
+        entrada = 1
+        for _ in range(hidden_layers):
+            capas.append(torch.nn.Linear(entrada, width))
+            capas.append(torch.nn.Tanh())
+            entrada = width
+        capas.append(torch.nn.Linear(entrada, 3))
+        self.backbone = torch.nn.Sequential(*capas)
+        self.positive = bool(positive)
+        self._init_weights()
+
+    def _init_weights(self) -> None:
+        """Aplica inicialización Xavier a las capas lineales y sesgos en cero."""
+        for modulo in self.backbone:
+            if isinstance(modulo, torch.nn.Linear):
+                torch.nn.init.xavier_uniform_(modulo.weight)
+                torch.nn.init.zeros_(modulo.bias)
+
+    def forward(self, t: torch.Tensor) -> torch.Tensor:
+        """Devuelve concentraciones normalizadas con forma ``(n, 3)``."""
+        salida = self.backbone(t)
+        if self.positive:
+            return torch.nn.functional.softplus(salida)
+        return salida
+
+
+class NeuralTrainer:
+    """Entrena un MLP o una PINN con pérdida de datos, CI y física.
+
+    La pérdida total es ``L_datos + L_CI + lam * L_fisica`` en escala
+    normalizada. La parte física se calcula con ``FermentationModel.rhs`` y
+    derivadas automáticas de PyTorch. Si ``learn_params`` no es ``None``, las
+    constantes indicadas se estiman en escala logarítmica para mantenerlas
+    positivas.
+    """
+
+    _PARAMETROS_APRENDIBLES = ("mu_max", "K_s", "Y_xs", "Y_ps", "alpha", "beta")
+
+    def __init__(
+        self,
+        model: FermentationModel,
+        normalizer: Normalizer,
+        physics: bool = False,
+        lam: float = 1.0,
+        learn_params: list[str] | None = None,
+        n_collocation: int = 200,
+        epochs: int = 1200,
+        seed: int = 0,
+        hidden_layers: int = 3,
+        width: int = 64,
+        lr: float = 1e-3,
+        warmup_fraction: float = 0.2,
+        lbfgs: bool = True,
+        lbfgs_max_iter: int = 100,
+        verbose: bool = False,
+    ) -> None:
+        """Configura el entrenamiento sin ejecutarlo todavía."""
+        self.model = model
+        self.normalizer = normalizer
+        self.physics = bool(physics)
+        self.lam = float(lam)
+        if self.lam < 0.0:
+            raise ValueError("lam no puede ser negativo.")
+        self.param_names = list(learn_params) if learn_params else []
+        desconocidos = set(self.param_names) - set(self._PARAMETROS_APRENDIBLES)
+        if desconocidos:
+            raise ValueError(f"Parámetros no entrenables: {sorted(desconocidos)}")
+        if len(set(self.param_names)) != len(self.param_names):
+            raise ValueError("learn_params no puede contener nombres repetidos.")
+        if n_collocation < 2:
+            raise ValueError("n_collocation debe ser al menos 2.")
+        if epochs < 1:
+            raise ValueError("epochs debe ser al menos 1.")
+
+        self.n_collocation = int(n_collocation)
+        self.epochs = int(epochs)
+        self.seed = int(seed)
+        self.hidden_layers = int(hidden_layers)
+        self.width = int(width)
+        self.lr = float(lr)
+        self.warmup_fraction = float(np.clip(warmup_fraction, 0.0, 1.0))
+        self.lbfgs = bool(lbfgs)
+        self.lbfgs_max_iter = int(lbfgs_max_iter)
+        self.verbose = bool(verbose)
+        self.dtype = torch.float64
+        self.scales = torch.tensor(self.normalizer.scales, dtype=self.dtype)
+        # Factores T_max / escala para pasar de derivadas físicas a normalizadas.
+        self.inv_factors = torch.tensor(
+            self.normalizer.t_max / self.normalizer.scales, dtype=self.dtype
+        )
+        self.net: FermentationNet
+        self.log_params: dict[str, torch.nn.Parameter]
+        self.initial_params: dict[str, float]
+        self._reset_network()
+        self.history: dict[str, list[float]] = {}
+        self.fitted = False
+
+    def _reset_network(self) -> None:
+        """Reinicia red y parámetros para que ``fit`` sea reproducible."""
+        torch.manual_seed(self.seed)
+        self.net = FermentationNet(
+            hidden_layers=self.hidden_layers,
+            width=self.width,
+            positive=self.physics,
+        )
+        self.net.to(dtype=self.dtype)
+
+        rng = np.random.default_rng(self.seed)
+        self.log_params = {}
+        self.initial_params = {}
+        for nombre in self.param_names:
+            nominal = float(self.model.params[nombre])
+            factor = 1.0 + 0.3 * float(rng.uniform(-1.0, 1.0))
+            valor_inicial = nominal * factor
+            self.initial_params[nombre] = valor_inicial
+            self.log_params[nombre] = torch.nn.Parameter(
+                torch.tensor(np.log(valor_inicial), dtype=self.dtype)
+            )
+
+        self._initialize_output_bias()
+
+    def _initialize_output_bias(self) -> None:
+        """Ajusta el sesgo final para partir cerca de las condiciones iniciales.
+
+        En la PINN, Softplus no puede representar exactamente cero. Sin este
+        ajuste, la salida inicial de P sería ``softplus(0)`` y la pérdida de CI
+        quedaría atrapada en un valor alto. Por eso el sesgo se fija con la
+        inversa de Softplus del valor inicial normalizado (mínimo ``1e-3``).
+        En el MLP lineal se usa directamente el valor inicial normalizado.
+        """
+        inicial = np.array([[
+            self.model.params["X0"],
+            self.model.params["S0"],
+            self.model.params["P0"],
+        ]])
+        objetivo = self.normalizer.transform_y(inicial)[0]
+        if self.physics:
+            sesgo = np.log(np.expm1(np.maximum(objetivo, 1e-3)))
+        else:
+            sesgo = objetivo
+        ultima_capa = self.net.backbone[-1]
+        assert isinstance(ultima_capa, torch.nn.Linear)
+        with torch.no_grad():
+            ultima_capa.bias.copy_(torch.tensor(sesgo, dtype=self.dtype))
+
+    def _current_params(self) -> dict[str, Any]:
+        """Construye el diccionario de constantes, incluidas las aprendidas."""
+        params: dict[str, Any] = dict(self.model.params)
+        for nombre, parametro in self.log_params.items():
+            # El recorte evita desbordamientos si la optimización se sale de rango.
+            params[nombre] = torch.exp(torch.clamp(parametro, -10.0, 10.0))
+        return params
+
+    def _physics_loss(self) -> torch.Tensor:
+        """MSE del residuo físico en puntos de colocación equiespaciados."""
+        y_norm = self.net(self.t_col)
+        derivadas = []
+        for columna in range(3):
+            gradiente = torch.autograd.grad(
+                y_norm[:, columna].sum(),
+                self.t_col,
+                create_graph=True,
+                retain_graph=True,
+            )[0]
+            derivadas.append(gradiente)
+        dy_dt_norm = torch.cat(derivadas, dim=1)
+
+        y_fisica = y_norm * self.scales
+        params = self._current_params()
+        f_x, f_s, f_p = self.model.rhs(
+            y_fisica[:, 0],
+            y_fisica[:, 1],
+            y_fisica[:, 2],
+            params,
+        )
+        f = torch.stack([f_x, f_s, f_p], dim=1)
+        residuo = dy_dt_norm - self.inv_factors * f
+        return torch.mean(residuo**2)
+
+    def _compute_loss(
+        self,
+        lam_efectiva: float,
+    ) -> tuple[torch.Tensor, tuple[float, float, float, float]]:
+        """Calcula la pérdida total y devuelve sus cuatro componentes."""
+        prediccion = self.net(self.t_data)
+        perdida_datos = torch.mean((prediccion - self.y_data) ** 2)
+        prediccion_ci = self.net(self.t_ci)
+        perdida_ci = torch.mean((prediccion_ci - self.y_ci) ** 2)
+        if self.physics and lam_efectiva > 0.0:
+            perdida_fisica = self._physics_loss()
+        else:
+            perdida_fisica = torch.zeros((), dtype=self.dtype)
+        total = perdida_datos + perdida_ci + lam_efectiva * perdida_fisica
+        partes = (
+            float(total.detach()),
+            float(perdida_datos.detach()),
+            float(perdida_ci.detach()),
+            float(perdida_fisica.detach()),
+        )
+        return total, partes
+
+    def _record(self, partes: tuple[float, float, float, float]) -> None:
+        """Añade una época al historial de pérdidas y constantes."""
+        total, datos, ci, fisica = partes
+        self.history["loss"].append(total)
+        self.history["datos"].append(datos)
+        self.history["CI"].append(ci)
+        self.history["fisica"].append(fisica)
+        for nombre, parametro in self.log_params.items():
+            valor = torch.exp(torch.clamp(parametro, -10.0, 10.0)).detach()
+            self.history[nombre].append(float(valor))
+
+    def _polish(self) -> None:
+        """Afinado final con L-BFGS sobre la misma pérdida total."""
+        parametros = list(self.net.parameters()) + list(self.log_params.values())
+        optimizador = torch.optim.LBFGS(
+            parametros,
+            lr=0.5,
+            max_iter=self.lbfgs_max_iter,
+            tolerance_grad=1e-9,
+            tolerance_change=1e-12,
+            line_search_fn="strong_wolfe",
+        )
+
+        def closure() -> torch.Tensor:
+            optimizador.zero_grad()
+            lam_efectiva = self.lam if self.physics else 0.0
+            perdida, _ = self._compute_loss(lam_efectiva)
+            perdida.backward()
+            return perdida
+
+        optimizador.step(closure)
+        lam_efectiva = self.lam if self.physics else 0.0
+        _, partes = self._compute_loss(lam_efectiva)
+        self._record(partes)
+
+    def fit(self, t_obs: np.ndarray, y_obs: np.ndarray) -> NeuralTrainer:
+        """Entrena la red con las mediciones y devuelve ``self``."""
+        tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
+        observaciones = np.asarray(y_obs, dtype=float)
+        if observaciones.shape != (tiempos.size, 3):
+            raise ValueError("y_obs debe tener forma (len(t_obs), 3).")
+        if tiempos.size < 2:
+            raise ValueError("Se requieren al menos dos mediciones.")
+
+        self._reset_network()
+        self.t_data = torch.tensor(
+            self.normalizer.transform_t(tiempos).reshape(-1, 1),
+            dtype=self.dtype,
+        )
+        self.y_data = torch.tensor(
+            self.normalizer.transform_y(observaciones),
+            dtype=self.dtype,
+        )
+        inicial = np.array([[
+            self.model.params["X0"],
+            self.model.params["S0"],
+            self.model.params["P0"],
+        ]])
+        self.t_ci = torch.zeros((1, 1), dtype=self.dtype)
+        self.y_ci = torch.tensor(
+            self.normalizer.transform_y(inicial),
+            dtype=self.dtype,
+        )
+        self.t_col = torch.linspace(
+            0.0,
+            1.0,
+            self.n_collocation,
+            dtype=self.dtype,
+        ).reshape(-1, 1)
+        self.t_col.requires_grad_(True)
+
+        parametros = list(self.net.parameters()) + list(self.log_params.values())
+        optimizador = torch.optim.Adam(parametros, lr=self.lr)
+        self.history = {"loss": [], "datos": [], "CI": [], "fisica": []}
+        for nombre in self.param_names:
+            self.history[nombre] = []
+
+        n_calentamiento = int(round(self.warmup_fraction * self.epochs))
+        for epoca in range(self.epochs):
+            if self.physics and self.lam > 0.0 and epoca < n_calentamiento:
+                lam_efectiva = self.lam * (epoca + 1) / max(n_calentamiento, 1)
+            else:
+                lam_efectiva = self.lam if self.physics else 0.0
+            optimizador.zero_grad()
+            perdida, partes = self._compute_loss(lam_efectiva)
+            perdida.backward()
+            optimizador.step()
+            self._record(partes)
+            if self.verbose and (epoca + 1) % max(1, self.epochs // 10) == 0:
+                print(
+                    f"época {epoca + 1:5d} | total {partes[0]:.3e} | "
+                    f"datos {partes[1]:.3e} | CI {partes[2]:.3e} | "
+                    f"física {partes[3]:.3e}"
+                )
+
+        if self.lbfgs:
+            self._polish()
+
+        self.fitted = True
+        return self
+
+    @torch.no_grad()
+    def predict(self, t: np.ndarray) -> np.ndarray:
+        """Predice concentraciones en g/L con la red ya entrenada."""
+        if not self.fitted:
+            raise RuntimeError("El modelo debe entrenarse con fit() antes de predecir.")
+        tiempos = np.asarray(t, dtype=float).reshape(-1)
+        t_norm = torch.tensor(
+            self.normalizer.transform_t(tiempos).reshape(-1, 1),
+            dtype=self.dtype,
+        )
+        self.net.eval()
+        pred_norm = self.net(t_norm).cpu().numpy()
+        return self.normalizer.inverse_y(pred_norm)
+
+    @property
+    def estimated_params(self) -> dict[str, float]:
+        """Constantes aprendidas, devueltas a su escala lineal."""
+        return {
+            nombre: float(
+                torch.exp(torch.clamp(parametro, -10.0, 10.0)).detach()
+            )
+            for nombre, parametro in self.log_params.items()
+        }
+
+    def physics_violation(self, n: int = 500) -> float:
+        """Residuo físico medio absoluto en g/(L·h) sobre todo el lote.
+
+        Se usan las constantes verdaderas del ``FermentationModel`` para que la
+        métrica sea comparable entre modelos, incluso en la PINN inversa. El
+        valor es la media temporal de la suma de los tres residuos absolutos.
+        """
+        if n < 2:
+            raise ValueError("n debe ser al menos 2.")
+        if not self.fitted:
+            raise RuntimeError("El modelo debe entrenarse antes de evaluar la física.")
+
+        tiempos = torch.linspace(
+            0.0,
+            self.normalizer.t_max,
+            n,
+            dtype=self.dtype,
+        ).reshape(-1, 1)
+        tiempos.requires_grad_(True)
+        t_norm = tiempos / self.normalizer.t_max
+        self.net.eval()
+        y_norm = self.net(t_norm)
+        y = y_norm * self.scales
+        derivadas = []
+        for columna in range(3):
+            gradiente = torch.autograd.grad(
+                y[:, columna].sum(),
+                tiempos,
+                retain_graph=True,
+            )[0]
+            derivadas.append(gradiente)
+        dy_dt = torch.cat(derivadas, dim=1)
+
+        # Igual que rhs_scipy: se evita un S negativo que rompa Monod.
+        s_seguro = torch.clamp(y[:, 1], min=0.0)
+        f_x, f_s, f_p = self.model.rhs(
+            y[:, 0],
+            s_seguro,
+            y[:, 2],
+            self.model.params,
+        )
+        f = torch.stack([f_x, f_s, f_p], dim=1)
+        residuo = dy_dt - f
+        return float(torch.mean(torch.abs(residuo).sum(dim=1)).detach())
+
+
+class MechanisticFitter:
+    """Ajusta las EDO del modelo a las mediciones con mínimos cuadrados.
+
+    Se estiman ``mu_max``, ``K_s``, ``Y_xs``, ``Y_ps``, ``alpha`` y ``beta`` en
+    escala logarítmica. ``k_d`` queda fijo porque con pocas mediciones su efecto
+    es difícil de separar del crecimiento. El inicio está deliberadamente
+    desviado de los valores verdaderos para no facilitar el ajuste.
+    """
+
+    PARAM_NAMES = ("mu_max", "K_s", "Y_xs", "Y_ps", "alpha", "beta")
+    PERTURBACIONES = {
+        "mu_max": 1.5,
+        "K_s": 2.0,
+        "Y_xs": 0.7,
+        "Y_ps": 1.3,
+        "alpha": 1.5,
+        "beta": 0.5,
+    }
+    LIMITES = {
+        "mu_max": (1e-3, 1.0),
+        "K_s": (1e-3, 100.0),
+        "Y_xs": (0.01, 1.0),
+        "Y_ps": (0.01, 1.0),
+        "alpha": (1e-3, 5.0),
+        "beta": (1e-3, 5.0),
+    }
+
+    def __init__(
+        self,
+        model: FermentationModel,
+        normalizer: Normalizer | None = None,
+        max_nfev: int = 200,
+    ) -> None:
+        """Guarda el modelo, las escalas y el inicio perturbado."""
+        self.model = model
+        self.normalizer = normalizer or Normalizer(model)
+        self.max_nfev = int(max_nfev)
+        self.initial_params = {
+            nombre: float(model.params[nombre]) * self.PERTURBACIONES[nombre]
+            for nombre in self.PARAM_NAMES
+        }
+        self.result: Any | None = None
+        self.fitted_params: dict[str, float] = {}
+        self.estimated_params: dict[str, float] = {}
+        self._estimated_model: FermentationModel | None = None
+
+    def fit(self, t_obs: np.ndarray, y_obs: np.ndarray) -> MechanisticFitter:
+        """Ajusta las constantes y devuelve ``self``."""
+        tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
+        observaciones = np.asarray(y_obs, dtype=float)
+        if observaciones.shape != (tiempos.size, 3):
+            raise ValueError("y_obs debe tener forma (len(t_obs), 3).")
+        if tiempos.size < 2:
+            raise ValueError("Se requieren al menos dos mediciones.")
+
+        nombres = self.PARAM_NAMES
+        escalas = self.normalizer.scales
+        theta0 = np.log([self.initial_params[nombre] for nombre in nombres])
+        limites = np.array([self.LIMITES[nombre] for nombre in nombres])
+        inferior = np.log(limites[:, 0])
+        superior = np.log(limites[:, 1])
+        theta0 = np.clip(theta0, inferior + 1e-9, superior - 1e-9)
+        modelo_trabajo = FermentationModel(self.model.params)
+
+        def residuales(theta: np.ndarray) -> np.ndarray:
+            params = dict(self.model.params)
+            for nombre, valor in zip(nombres, np.exp(theta)):
+                params[nombre] = float(valor)
+            modelo_trabajo.params = params
+            try:
+                y_sim = modelo_trabajo.simulate(tiempos)
+            except Exception:
+                return np.full(3 * tiempos.size, 1e3)
+            residuo = (y_sim - observaciones) / escalas
+            if not np.all(np.isfinite(residuo)):
+                return np.full(3 * tiempos.size, 1e3)
+            return residuo.ravel()
+
+        resultado = least_squares(
+            residuales,
+            theta0,
+            bounds=(inferior, superior),
+            max_nfev=self.max_nfev,
+            method="trf",
+        )
+        self.result = resultado
+        self.fitted_params = {
+            nombre: float(valor)
+            for nombre, valor in zip(nombres, np.exp(resultado.x))
+        }
+        self.estimated_params = {**self.model.params, **self.fitted_params}
+        self._estimated_model = FermentationModel(self.estimated_params)
+        return self
+
+    def predict(self, t: np.ndarray) -> np.ndarray:
+        """Simula la curva con las constantes estimadas; ``t`` debe empezar en 0."""
+        if self._estimated_model is None:
+            raise RuntimeError("El modelo debe ajustarse con fit() antes de predecir.")
+        return self._estimated_model.simulate(np.asarray(t, dtype=float))
+
+
+class TreeBaseline:
+    """Random Forest multisalida con el tiempo como única característica.
+
+    Un árbol no extrapola: fuera del rango de entrenamiento repite el valor
+    del borde. Aquí se recorta el tiempo a ``[t_min, t_max]`` para hacer
+    explícito ese comportamiento, que será relevante en el experimento de
+    extrapolación de la Parte 3.
+    """
+
+    def __init__(self, n_estimators: int = 200, random_state: int = 42) -> None:
+        """Configura el bosque con un número fijo de árboles y semilla."""
+        self.n_estimators = int(n_estimators)
+        self.random_state = int(random_state)
+        self._model = RandomForestRegressor(
+            n_estimators=self.n_estimators,
+            random_state=self.random_state,
+            n_jobs=-1,
+        )
+        self.t_min: float | None = None
+        self.t_max: float | None = None
+
+    def fit(self, t_obs: np.ndarray, y_obs: np.ndarray) -> TreeBaseline:
+        """Entrena un único bosque para las tres concentraciones."""
+        tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
+        observaciones = np.asarray(y_obs, dtype=float)
+        if observaciones.shape != (tiempos.size, 3):
+            raise ValueError("y_obs debe tener forma (len(t_obs), 3).")
+        if tiempos.size < 2:
+            raise ValueError("Se requieren al menos dos mediciones.")
+        self.t_min = float(np.min(tiempos))
+        self.t_max = float(np.max(tiempos))
+        self._model.fit(tiempos.reshape(-1, 1), observaciones)
+        return self
+
+    def predict(self, t: np.ndarray) -> np.ndarray:
+        """Predice dentro del rango y repite el borde fuera de él."""
+        if self.t_min is None or self.t_max is None:
+            raise RuntimeError("El modelo debe entrenarse con fit() antes de predecir.")
+        tiempos = np.asarray(t, dtype=float).reshape(-1)
+        tiempos_recortados = np.clip(tiempos, self.t_min, self.t_max)
+        return self._model.predict(tiempos_recortados.reshape(-1, 1))
+
+
+class Evaluator:
+    """Métricas comunes para comparar modelos sobre una malla densa."""
+
+    @staticmethod
+    def rmse(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
+        """RMSE por variable (X, S, P) en g/L."""
+        verdad = np.asarray(y_true, dtype=float)
+        pred = np.asarray(y_pred, dtype=float)
+        return np.sqrt(np.mean((pred - verdad) ** 2, axis=0))
+
+    @staticmethod
+    def mae(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
+        """MAE por variable (X, S, P) en g/L."""
+        verdad = np.asarray(y_true, dtype=float)
+        pred = np.asarray(y_pred, dtype=float)
+        return np.mean(np.abs(pred - verdad), axis=0)
+
+    @staticmethod
+    def negativity(y_pred: np.ndarray) -> tuple[np.ndarray, float]:
+        """Devuelve el mínimo por variable y el porcentaje global de negativos."""
+        pred = np.asarray(y_pred, dtype=float)
+        minimos = np.min(pred, axis=0)
+        porcentaje = float(100.0 * np.mean(pred < 0.0))
+        return minimos, porcentaje
+
+    @staticmethod
+    def metrics(
+        modelo: Any,
+        t_eval: np.ndarray,
+        y_true: np.ndarray,
+    ) -> dict[str, float]:
+        """Calcula todas las métricas de un modelo ya entrenado."""
+        pred = np.asarray(modelo.predict(np.asarray(t_eval, dtype=float)), dtype=float)
+        verdad = np.asarray(y_true, dtype=float)
+        if pred.shape != verdad.shape:
+            raise ValueError("La predicción y la verdad deben tener la misma forma.")
+        rmse_var = Evaluator.rmse(verdad, pred)
+        mae_var = Evaluator.mae(verdad, pred)
+        _, porcentaje_negativo = Evaluator.negativity(pred)
+        violacion = (
+            float(modelo.physics_violation())
+            if hasattr(modelo, "physics_violation")
+            else float("nan")
+        )
+        return {
+            "RMSE X": float(rmse_var[0]),
+            "RMSE S": float(rmse_var[1]),
+            "RMSE P": float(rmse_var[2]),
+            "RMSE medio": float(np.mean(rmse_var)),
+            "MAE medio": float(np.mean(mae_var)),
+            "Violación física": violacion,
+            "% negativos": porcentaje_negativo,
+        }
+
+    @staticmethod
+    def summary(
+        models: Mapping[str, Any],
+        t_eval: np.ndarray,
+        y_true: np.ndarray,
+    ) -> pd.DataFrame:
+        """Construye una tabla con una fila por modelo y todas las métricas."""
+        filas = [Evaluator.metrics(modelo, t_eval, y_true) for modelo in models.values()]
+        return pd.DataFrame(
+            filas,
+            index=pd.Index(list(models.keys()), name="Modelo"),
+        )

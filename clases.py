@@ -6,6 +6,7 @@ este archivo; el notebook importa estas clases desde el mismo directorio.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 from typing import Any
 
@@ -325,14 +326,38 @@ class NeuralTrainer:
         lbfgs: bool = True,
         lbfgs_max_iter: int = 100,
         verbose: bool = False,
+        validation_data: tuple[np.ndarray, np.ndarray] | None = None,
+        val_every: int = 25,
+        patience: int = 500,
+        min_delta: float = 1e-9,
     ) -> None:
-        """Configura el entrenamiento sin ejecutarlo todavía."""
+        """Configura el entrenamiento sin ejecutarlo todavía.
+
+        Si se entrega ``validation_data=(t_val, y_val)``, se evalúa la pérdida
+        de validación cada ``val_every`` épocas, se guarda el mejor estado y se
+        aplica parada temprana tras ``patience`` épocas sin mejora. Esa
+        validación es la que decide las épocas efectivas; nunca se usa la
+        prueba para seleccionar hiperparámetros.
+        """
         self.model = model
         self.normalizer = normalizer
         self.physics = bool(physics)
         self.lam = float(lam)
         if self.lam < 0.0:
             raise ValueError("lam no puede ser negativo.")
+        if val_every < 1:
+            raise ValueError("val_every debe ser al menos 1.")
+        if patience < 0:
+            raise ValueError("patience no puede ser negativo.")
+        self.validation_data = validation_data
+        self.val_every = int(val_every)
+        self.patience = int(patience)
+        self.min_delta = float(min_delta)
+        self.best_val: float | None = None
+        self.best_epoch: int | None = None
+        self.stopped_epoch: int | None = None
+        self._best_state: dict[str, torch.Tensor] | None = None
+        self._best_log: dict[str, torch.Tensor] | None = None
         self.param_names = list(learn_params) if learn_params else []
         desconocidos = set(self.param_names) - set(self._PARAMETROS_APRENDIBLES)
         if desconocidos:
@@ -482,6 +507,37 @@ class NeuralTrainer:
             valor = torch.exp(torch.clamp(parametro, -10.0, 10.0)).detach()
             self.history[nombre].append(float(valor))
 
+    def _validation_loss(self) -> float:
+        """MSE de validación en escala normalizada (solo datos)."""
+        if self.t_val is None or self.y_val is None:
+            return float("nan")
+        self.net.eval()
+        with torch.no_grad():
+            prediccion = self.net(self.t_val)
+            perdida = torch.mean((prediccion - self.y_val) ** 2)
+        self.net.train()
+        return float(perdida.detach())
+
+    def _save_best(self, epoca: int, valor: float) -> None:
+        """Guarda una copia del mejor estado observado en validación."""
+        self.best_val = float(valor)
+        self.best_epoch = int(epoca)
+        self._best_state = copy.deepcopy(self.net.state_dict())
+        self._best_log = {
+            nombre: parametro.detach().clone()
+            for nombre, parametro in self.log_params.items()
+        }
+
+    def _restore_best(self) -> None:
+        """Restaura la red y las constantes del mejor estado de validación."""
+        if self._best_state is None:
+            return
+        self.net.load_state_dict(self._best_state)
+        for nombre, parametro in self.log_params.items():
+            if nombre in self._best_log:
+                with torch.no_grad():
+                    parametro.copy_(self._best_log[nombre])
+
     def _polish(self) -> None:
         """Afinado final con L-BFGS sobre la misma pérdida total."""
         parametros = list(self.net.parameters()) + list(self.log_params.values())
@@ -516,6 +572,11 @@ class NeuralTrainer:
             raise ValueError("Se requieren al menos dos mediciones.")
 
         self._reset_network()
+        self.best_val = None
+        self.best_epoch = None
+        self.stopped_epoch = None
+        self._best_state = None
+        self._best_log = None
         self.t_data = torch.tensor(
             self.normalizer.transform_t(tiempos).reshape(-1, 1),
             dtype=self.dtype,
@@ -542,13 +603,36 @@ class NeuralTrainer:
         ).reshape(-1, 1)
         self.t_col.requires_grad_(True)
 
+        self.t_val: torch.Tensor | None = None
+        self.y_val: torch.Tensor | None = None
+        if self.validation_data is not None:
+            t_val, y_val = self.validation_data
+            t_val = np.asarray(t_val, dtype=float).reshape(-1)
+            y_val = np.asarray(y_val, dtype=float)
+            if y_val.shape != (t_val.size, 3):
+                raise ValueError("La validación debe tener forma (len(t_val), 3).")
+            if t_val.size < 1:
+                raise ValueError("La validación no puede estar vacía.")
+            self.t_val = torch.tensor(
+                self.normalizer.transform_t(t_val).reshape(-1, 1),
+                dtype=self.dtype,
+            )
+            self.y_val = torch.tensor(
+                self.normalizer.transform_y(y_val),
+                dtype=self.dtype,
+            )
+
         parametros = list(self.net.parameters()) + list(self.log_params.values())
         optimizador = torch.optim.Adam(parametros, lr=self.lr)
         self.history = {"loss": [], "datos": [], "CI": [], "fisica": []}
         for nombre in self.param_names:
             self.history[nombre] = []
+        self.history["val"] = []
+        self.history["val_epoca"] = []
 
         n_calentamiento = int(round(self.warmup_fraction * self.epochs))
+        sin_mejora = 0
+        parar = False
         for epoca in range(self.epochs):
             if self.physics and self.lam > 0.0 and epoca < n_calentamiento:
                 lam_efectiva = self.lam * (epoca + 1) / max(n_calentamiento, 1)
@@ -559,15 +643,51 @@ class NeuralTrainer:
             perdida.backward()
             optimizador.step()
             self._record(partes)
+
+            if self.t_val is not None and (
+                (epoca + 1) % self.val_every == 0 or epoca + 1 == self.epochs
+            ):
+                valor_val = self._validation_loss()
+                self.history["val"].append(valor_val)
+                self.history["val_epoca"].append(epoca + 1)
+                if self.best_val is None or valor_val < self.best_val - self.min_delta:
+                    self._save_best(epoca + 1, valor_val)
+                    sin_mejora = 0
+                else:
+                    sin_mejora += 1
+                if self.patience > 0 and sin_mejora * self.val_every >= self.patience:
+                    self.stopped_epoch = epoca + 1
+                    parar = True
+
             if self.verbose and (epoca + 1) % max(1, self.epochs // 10) == 0:
                 print(
                     f"época {epoca + 1:5d} | total {partes[0]:.3e} | "
                     f"datos {partes[1]:.3e} | CI {partes[2]:.3e} | "
                     f"física {partes[3]:.3e}"
                 )
+            if parar:
+                break
+
+        # El afinado L-BFGS parte del mejor estado de validación y solo se
+        # conserva si mejora la pérdida de validación; así la elección de
+        # épocas efectivas sigue siendo válida.
+        if self.t_val is not None and self._best_state is not None:
+            self._restore_best()
 
         if self.lbfgs:
             self._polish()
+
+        if self.t_val is not None and self._best_state is not None:
+            valor_final = self._validation_loss()
+            self.history["val"].append(valor_final)
+            self.history["val_epoca"].append(len(self.history["loss"]))
+            if valor_final < self.best_val - self.min_delta:
+                self._save_best(len(self.history["loss"]), valor_final)
+            else:
+                self._restore_best()
+                lam_efectiva = self.lam if self.physics else 0.0
+                _, partes = self._compute_loss(lam_efectiva)
+                self._record(partes)
 
         self.fitted = True
         return self
@@ -737,10 +857,28 @@ class MechanisticFitter:
         return self
 
     def predict(self, t: np.ndarray) -> np.ndarray:
-        """Simula la curva con las constantes estimadas; ``t`` debe empezar en 0."""
+        """Predice en tiempos no negativos arbitrarios.
+
+        ``simulate`` exige empezar en cero, pero las particiones de validación
+        y prueba no contienen necesariamente ``t=0``. Por eso se simula sobre
+        la unión ordenada ``{0} ∪ tiempos`` y se devuelven solo los solicitados.
+        """
         if self._estimated_model is None:
             raise RuntimeError("El modelo debe ajustarse con fit() antes de predecir.")
-        return self._estimated_model.simulate(np.asarray(t, dtype=float))
+        tiempos = np.asarray(t, dtype=float).reshape(-1)
+        if tiempos.size == 0:
+            raise ValueError("t no puede estar vacío.")
+        if np.any(tiempos < 0.0):
+            raise ValueError("t no puede contener tiempos negativos.")
+        unicos = np.unique(tiempos)
+        if unicos[0] > 0.0:
+            grid = np.concatenate(([0.0], unicos))
+        else:
+            grid = unicos
+        y_grid = self._estimated_model.simulate(grid)
+        posicion = np.searchsorted(grid, unicos)
+        y_unicos = y_grid[posicion]
+        return y_unicos[np.searchsorted(unicos, tiempos)]
 
 
 class TreeBaseline:
@@ -752,13 +890,20 @@ class TreeBaseline:
     extrapolación de la Parte 3.
     """
 
-    def __init__(self, n_estimators: int = 200, random_state: int = 42) -> None:
-        """Configura el bosque con un número fijo de árboles y semilla."""
+    def __init__(
+        self,
+        n_estimators: int = 200,
+        random_state: int = 42,
+        max_depth: int | None = None,
+    ) -> None:
+        """Configura el bosque con un número fijo de árboles, semilla y profundidad."""
         self.n_estimators = int(n_estimators)
         self.random_state = int(random_state)
+        self.max_depth = max_depth
         self._model = RandomForestRegressor(
             n_estimators=self.n_estimators,
             random_state=self.random_state,
+            max_depth=self.max_depth,
             n_jobs=-1,
         )
         self.t_min: float | None = None
@@ -835,6 +980,9 @@ class Evaluator:
             "RMSE S": float(rmse_var[1]),
             "RMSE P": float(rmse_var[2]),
             "RMSE medio": float(np.mean(rmse_var)),
+            "MAE X": float(mae_var[0]),
+            "MAE S": float(mae_var[1]),
+            "MAE P": float(mae_var[2]),
             "MAE medio": float(np.mean(mae_var)),
             "Violación física": violacion,
             "% negativos": porcentaje_negativo,
@@ -852,3 +1000,163 @@ class Evaluator:
             filas,
             index=pd.Index(list(models.keys()), name="Modelo"),
         )
+
+
+class MeasurementSplit:
+    """Partición reproducible de mediciones en entrenamiento, validación y prueba.
+
+    El patrón ``train, val, train, test`` se repite sobre los tiempos ordenados.
+    Así los tres conjuntos cubren todo el intervalo y la comparación de la
+    Parte 2 no se convierte sin querer en un experimento de extrapolación (que
+    se reserva para la Parte 3). El primer tiempo (``t=0``) siempre queda en
+    entrenamiento.
+
+    Para datos reales de varios lotes, esta clase debe aplicarse **por lote** o
+    sustituirse por una validación dejando un lote completo fuera; nunca se
+    deben mezclar mediciones del mismo lote entre entrenamiento y prueba.
+    """
+
+    PATRON = ("train", "val", "train", "test")
+
+    def __init__(self, t: np.ndarray, y: np.ndarray) -> None:
+        """Divide las mediciones y guarda los tres subconjuntos."""
+        tiempos = np.asarray(t, dtype=float).reshape(-1)
+        observaciones = np.asarray(y, dtype=float)
+        if observaciones.shape != (tiempos.size, 3):
+            raise ValueError("y debe tener forma (len(t), 3).")
+        if tiempos.size < 4:
+            raise ValueError("Se requieren al menos cuatro mediciones para partir.")
+        if not np.all(np.isfinite(tiempos)) or not np.all(np.isfinite(observaciones)):
+            raise ValueError("t y y deben contener solo valores finitos.")
+
+        orden = np.argsort(tiempos, kind="stable")
+        t_ordenado = tiempos[orden]
+        y_ordenado = observaciones[orden]
+        asignacion = np.array(
+            [self.PATRON[i % len(self.PATRON)] for i in range(tiempos.size)]
+        )
+
+        self.indices: dict[str, np.ndarray] = {}
+        for nombre in ("train", "val", "test"):
+            posiciones = np.flatnonzero(asignacion == nombre)
+            if posiciones.size < 1:
+                raise ValueError(f"El conjunto {nombre} quedó vacío.")
+            self.indices[nombre] = orden[posiciones]
+
+        mascara_train = asignacion == "train"
+        mascara_val = asignacion == "val"
+        mascara_test = asignacion == "test"
+        self.t_train = t_ordenado[mascara_train]
+        self.y_train = y_ordenado[mascara_train]
+        self.t_val = t_ordenado[mascara_val]
+        self.y_val = y_ordenado[mascara_val]
+        self.t_test = t_ordenado[mascara_test]
+        self.y_test = y_ordenado[mascara_test]
+
+    def as_dict(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        """Devuelve los tres pares ``(t, y)`` listos para entrenar o evaluar."""
+        return {
+            "train": (self.t_train, self.y_train),
+            "val": (self.t_val, self.y_val),
+            "test": (self.t_test, self.y_test),
+        }
+
+    def summary(self) -> pd.DataFrame:
+        """Tabla con el tamaño y el rango temporal de cada subconjunto."""
+        filas = []
+        for nombre in ("train", "val", "test"):
+            tiempos = getattr(self, f"t_{nombre}")
+            filas.append(
+                {
+                    "Conjunto": nombre,
+                    "n": int(tiempos.size),
+                    "t mínimo (h)": float(np.min(tiempos)),
+                    "t máximo (h)": float(np.max(tiempos)),
+                }
+            )
+        return pd.DataFrame(filas).set_index("Conjunto")
+
+
+class ErrorAnalyzer:
+    """Utilidades para localizar en el tiempo los errores de un modelo."""
+
+    @staticmethod
+    def errors(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
+        """Error absoluto por variable con forma ``(n, 3)``."""
+        verdad = np.asarray(y_true, dtype=float)
+        pred = np.asarray(y_pred, dtype=float)
+        if verdad.shape != pred.shape:
+            raise ValueError("y_true y y_pred deben tener la misma forma.")
+        return np.abs(pred - verdad)
+
+    @staticmethod
+    def sugar_exhaustion_time(
+        t: np.ndarray,
+        y_true: np.ndarray,
+        model: FermentationModel | None = None,
+        frac: float = 0.01,
+    ) -> float:
+        """Primer tiempo en que el azúcar cae por debajo de ``frac * S0``."""
+        tiempos = np.asarray(t, dtype=float).reshape(-1)
+        verdad = np.asarray(y_true, dtype=float)
+        if verdad.shape != (tiempos.size, 3):
+            raise ValueError("y_true debe tener forma (len(t), 3).")
+        s0 = (
+            float(model.params["S0"])
+            if model is not None
+            else float(verdad[0, 1])
+        )
+        indices = np.flatnonzero(verdad[:, 1] <= frac * s0)
+        return float(tiempos[indices[0]]) if indices.size else float("nan")
+
+    @staticmethod
+    def zone_summary(
+        t: np.ndarray,
+        y_true: np.ndarray,
+        y_pred: np.ndarray,
+        model: FermentationModel | None = None,
+        frac: float = 0.01,
+    ) -> pd.DataFrame:
+        """Resume el error máximo y su comportamiento antes/después del agotamiento.
+
+        Las columnas permiten identificar ejemplos concretos: en qué instante se
+        concentra el error, si el modelo sobreestima o subestima y cuánto cambia
+        el MAE antes y después de que se agote el azúcar.
+        """
+        tiempos = np.asarray(t, dtype=float).reshape(-1)
+        errores = ErrorAnalyzer.errors(y_true, y_pred)
+        verdad = np.asarray(y_true, dtype=float)
+        pred = np.asarray(y_pred, dtype=float)
+        t_agotamiento = ErrorAnalyzer.sugar_exhaustion_time(tiempos, verdad, model, frac)
+        if np.isnan(t_agotamiento):
+            antes = np.ones(tiempos.size, dtype=bool)
+            despues = np.zeros(tiempos.size, dtype=bool)
+        else:
+            antes = tiempos < t_agotamiento
+            despues = tiempos >= t_agotamiento
+        idx_agotamiento = int(np.argmin(np.abs(tiempos - t_agotamiento))) if not np.isnan(t_agotamiento) else 0
+
+        nombres = ("X", "S", "P")
+        filas = []
+        for columna, nombre in enumerate(nombres):
+            idx_max = int(np.argmax(errores[:, columna]))
+            diferencia = float(pred[idx_agotamiento, columna] - verdad[idx_agotamiento, columna])
+            if abs(diferencia) < 1e-12:
+                signo = "exacto"
+            elif diferencia > 0:
+                signo = "sobreestima"
+            else:
+                signo = "subestima"
+            filas.append(
+                {
+                    "Variable": nombre,
+                    "Error máximo (g/L)": float(errores[idx_max, columna]),
+                    "t del máximo (h)": float(tiempos[idx_max]),
+                    "MAE antes (g/L)": float(np.mean(errores[antes, columna])) if np.any(antes) else float("nan"),
+                    "MAE después (g/L)": float(np.mean(errores[despues, columna])) if np.any(despues) else float("nan"),
+                    "Error en t_agotamiento (g/L)": diferencia,
+                    "Signo en t_agotamiento": signo,
+                    "t_agotamiento (h)": t_agotamiento,
+                }
+            )
+        return pd.DataFrame(filas).set_index("Variable")

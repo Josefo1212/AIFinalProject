@@ -16,7 +16,7 @@ def main() -> int:
         "Random Forest": 0.9133, "Mecanicista": 1.0531, "MLP": 1.0889, "PINN": 1.2966,
     }
     for metodo, val in claves.items():
-        real = float(resumen[resumen["método"] == metodo]["RMSE medio"].iloc[0])
+        sub = resumen[(resumen["método"] == metodo) & (resumen["escenario"] == "real LOBO (B1-B4)")]; real = float(sub["RMSE medio"].iloc[0])
         if abs(real - val) > 1e-3:
             problemas.append(f"{metodo}: README {val} vs results {real}")
     base = json.loads((RES / "baseline_numbers.json").read_text())

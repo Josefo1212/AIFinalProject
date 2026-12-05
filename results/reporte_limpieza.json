@@ -1,0 +1,60 @@
+{
+  "filas_crudas": {
+    "Base_dataset_references.xlsx": 50,
+    "Test_dataset_references.xlsx": 50,
+    "Validation_dataset_references.xlsx": 50
+  },
+  "filas_vacias": 82,
+  "duplicados": 0,
+  "espacios_en_nombres": 45,
+  "texto_sobrante": [
+    ": HPLC error"
+  ],
+  "nulos_por_columna": {
+    "Glucose [mM]": 5
+  },
+  "nulos_por_lote": {
+    "B2": 5
+  },
+  "muestras_por_lote": {
+    "B1": 12,
+    "B2": 13,
+    "B3": 13,
+    "B4": 13,
+    "FB": 14
+  },
+  "muestras_esperadas": {
+    "B1": 12,
+    "B2": 13,
+    "B3": 13,
+    "B4": 13,
+    "FB": 14
+  },
+  "valores_mascarados_documentados": [
+    "B2 S1 S_gL",
+    "B2 S3 S_gL",
+    "B2 S6 S_gL",
+    "B2 S8 S_gL",
+    "B2 S9 S_gL"
+  ],
+  "valores_mascarados_no_documentados": [],
+  "outliers_marcados": [],
+  "valores_negativos_recortados": 0,
+  "unidades_convertidas": 125,
+  "tiempos_nan_recalculados": 0,
+  "masa_incoherente": [],
+  "hoja_cruda_falsos": [
+    "MAKL004 #1 G=5.22 mM (enmascarado por referencia)",
+    "MAKL004 #3 G=162 mM (enmascarado por referencia)",
+    "MAKL004 #6 G=117 mM (enmascarado por referencia)",
+    "MAKL004 #8 G=103 mM (enmascarado por referencia)",
+    "MAKL004 #9 G=86.5 mM (enmascarado por referencia)"
+  ],
+  "notas": [
+    "B1: outliers marcados por reglas simples; ninguno eliminado. Caídas de etanol tras agotamiento de glucosa se tratan como señal real, no error.",
+    "B2: outliers marcados por reglas simples; ninguno eliminado. Caídas de etanol tras agotamiento de glucosa se tratan como señal real, no error.",
+    "B3: outliers marcados por reglas simples; ninguno eliminado. Caídas de etanol tras agotamiento de glucosa se tratan como señal real, no error.",
+    "B4: outliers marcados por reglas simples; ninguno eliminado. Caídas de etanol tras agotamiento de glucosa se tratan como señal real, no error.",
+    "Biomasa OD660->g/L vs peso seco DW (muestras>=7, n=27): correlación=0.9963, sesgo medio=+2.90%. Se usa la columna de biomasa de referencias."
+  ]
+}

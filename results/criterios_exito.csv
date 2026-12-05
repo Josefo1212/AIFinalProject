@@ -1,0 +1,5 @@
+criterio,número,✅/❌
+"C1 física no daña (RMSE PINN ≤ MLP, LOBO)",RMSE PINN=1.2966 vs MLP=1.0889,❌
+C2 positividad (PINN 0% neg; < MLP),PINN=0.00% vs MLP=2.95%,✅
+C3 VF PINN < VF MLP (params estimados),PINN=0.1872 vs MLP=1.37,✅
+C4 params en rango plausible + error rel. reportado,59/72=0.82,✅

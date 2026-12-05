@@ -1,0 +1,218 @@
+{
+  "sintetico_parte2": {
+    "nota": "ver §6 / results/baseline_numbers.json"
+  },
+  "real_lobo": {
+    "MLP": {
+      "RMSE X": {
+        "mean": 0.302487786953495,
+        "std": 0.06716803880238603
+      },
+      "RMSE S": {
+        "mean": 2.0947737106933144,
+        "std": 0.6434925208597484
+      },
+      "RMSE P": {
+        "mean": 0.8694772074169408,
+        "std": 0.26533526856968165
+      },
+      "RMSE medio": {
+        "mean": 1.0889129016879167,
+        "std": 0.3027628188197862
+      },
+      "MAE medio": {
+        "mean": 0.802595824422526,
+        "std": 0.21574948959131024
+      },
+      "RMSE_norm medio": {
+        "mean": 0.1043168957613339,
+        "std": 0.02792392014340369
+      },
+      "Violación física": {
+        "mean": 1.370176525717066,
+        "std": 0.13050632077734586
+      },
+      "% negativos": {
+        "mean": 2.9537037037037037,
+        "std": 2.627002291592059
+      }
+    },
+    "Mecanicista": {
+      "RMSE X": {
+        "mean": 0.28602001209334615,
+        "std": 0.06473011933955894
+      },
+      "RMSE S": {
+        "mean": 2.101005820130464,
+        "std": 0.838933792345636
+      },
+      "RMSE P": {
+        "mean": 0.7721305903998109,
+        "std": 0.2605561337394573
+      },
+      "RMSE medio": {
+        "mean": 1.0530521408745404,
+        "std": 0.3793904302785168
+      },
+      "MAE medio": {
+        "mean": 0.7275912990771441,
+        "std": 0.24010407197518088
+      },
+      "RMSE_norm medio": {
+        "mean": 0.09813750615210133,
+        "std": 0.030126770603868782
+      },
+      "Violación física": {
+        "mean": 0.003267177841640791,
+        "std": 0.003979807305649493
+      },
+      "% negativos": {
+        "mean": 0.0,
+        "std": 0.0
+      }
+    },
+    "PINN": {
+      "RMSE X": {
+        "mean": 0.3197835417412703,
+        "std": 0.039259056557627
+      },
+      "RMSE S": {
+        "mean": 1.6866241477491053,
+        "std": 0.844835056023586
+      },
+      "RMSE P": {
+        "mean": 1.8832659124077074,
+        "std": 0.3370305616885328
+      },
+      "RMSE medio": {
+        "mean": 1.296557867299361,
+        "std": 0.3210980446790835
+      },
+      "MAE medio": {
+        "mean": 0.9334328994344253,
+        "std": 0.19109958328508883
+      },
+      "RMSE_norm medio": {
+        "mean": 0.14459881413887918,
+        "std": 0.027089956295965976
+      },
+      "Violación física": {
+        "mean": 0.18717188778869584,
+        "std": 0.07747203940721227
+      },
+      "% negativos": {
+        "mean": 0.0,
+        "std": 0.0
+      }
+    },
+    "Random Forest": {
+      "RMSE X": {
+        "mean": 0.2525911981181392,
+        "std": 0.055243188309272176
+      },
+      "RMSE S": {
+        "mean": 1.7178878224625551,
+        "std": 0.7423394696566255
+      },
+      "RMSE P": {
+        "mean": 0.769475698645172,
+        "std": 0.25468768408278003
+      },
+      "RMSE medio": {
+        "mean": 0.9133182397419555,
+        "std": 0.33426804425969503
+      },
+      "MAE medio": {
+        "mean": 0.6123141754615721,
+        "std": 0.2504808423074576
+      },
+      "RMSE_norm medio": {
+        "mean": 0.08830635410409564,
+        "std": 0.027615466343171566
+      },
+      "Violación física": {
+        "mean": NaN,
+        "std": NaN
+      },
+      "% negativos": {
+        "mean": 0.0,
+        "std": 0.0
+      }
+    }
+  },
+  "criterios": [
+    {
+      "criterio": "C1 física no daña (RMSE PINN ≤ MLP, LOBO)",
+      "número": "RMSE PINN=1.2966 vs MLP=1.0889",
+      "✅/❌": "❌"
+    },
+    {
+      "criterio": "C2 positividad (PINN 0% neg; < MLP)",
+      "número": "PINN=0.00% vs MLP=2.95%",
+      "✅/❌": "✅"
+    },
+    {
+      "criterio": "C3 VF PINN < VF MLP (params estimados)",
+      "número": "PINN=0.1872 vs MLP=1.37",
+      "✅/❌": "✅"
+    },
+    {
+      "criterio": "C4 params en rango plausible + error rel. reportado",
+      "número": "59/72=0.82",
+      "✅/❌": "✅"
+    }
+  ],
+  "referencia_mecanicista": {
+    "mu_max": 0.29747992760443814,
+    "K_s": 0.019643541755577393,
+    "Y_xs": 0.30242162302724085,
+    "Y_ps": 0.6303532745272032,
+    "alpha": 0.793764251903068,
+    "beta": 0.5156380867238066
+  },
+  "mejor_por_validacion_parte3": "Random Forest",
+  "config3": {
+    "epochs": 1000,
+    "lbfgs": true,
+    "lbfgs_max_iter": 80,
+    "val_every": 25,
+    "patience": 600,
+    "n_collocation": 120,
+    "lam": 1.0,
+    "hidden_layers": 3,
+    "width": 64,
+    "lr": 0.001,
+    "rf_n_estimators": 200,
+    "rf_max_depth": null,
+    "lambda_candidates": [
+      0.0,
+      0.01,
+      0.1,
+      1.0,
+      10.0,
+      100.0
+    ],
+    "escasez_puntos": [
+      3,
+      5,
+      8,
+      12
+    ],
+    "ruido_niveles": [
+      0.0,
+      0.02,
+      0.05,
+      0.1,
+      0.2
+    ],
+    "seeds": [
+      0,
+      1,
+      2
+    ],
+    "modo_rapido": false
+  },
+  "modo_rapido": false,
+  "seed": 42,
+  "device": "cpu"
+}

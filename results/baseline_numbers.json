@@ -1,0 +1,125 @@
+{
+  "fuente": "notebook ejecutado de principio a fin (Restart&RunAll); números verificados contra salidas reales; Partes 1-2 reproducen bit-a-bit tras añadir soporte enmascarado/multi-lote opcional a clases.py (camino mono-lote sin máscara idéntico).",
+  "parte1": {
+    "error_balance_masa_relativo": 1.818e-06,
+    "umbral": 0.01,
+    "no_negativos": true,
+    "S_final_gL": 0.0,
+    "P_final_gL": 16.64,
+    "agotamiento_h_umbral_1pct_S0": 16.494983,
+    "error_max_h": 15.89
+  },
+  "parte2_sintetico": {
+    "config_seleccionada_con_validacion_3_semillas": {
+      "rf_depth": null,
+      "mlp_layers": 2,
+      "mlp_width": 32,
+      "pinn_layers": 2,
+      "pinn_width": 32,
+      "lam": 0.3,
+      "nota": "multi-semilla; lección: 1 semilla de validación es inestable"
+    },
+    "escenarioA_test_RMSE_medio": {
+      "Mecanicista": 0.0,
+      "Random Forest": 3.9605,
+      "MLP": 1.7086,
+      "PINN": 0.0817
+    },
+    "escenarioA_test_VF": {
+      "MLP": 2.3145,
+      "PINN": 0.0789
+    },
+    "escenarioA_test_pct_negativos": {
+      "MLP": 8.3333,
+      "PINN": 0.0
+    },
+    "escenarioB_test_RMSE_medio_mean_std": {
+      "Mecanicista": [
+        0.8677,
+        0.27
+      ],
+      "Random Forest": [
+        3.992,
+        0.13
+      ],
+      "MLP": [
+        2.893,
+        1.1
+      ],
+      "PINN": [
+        0.8613,
+        0.37
+      ]
+    },
+    "escenarioB_VF_mean_std": {
+      "MLP": [
+        2.726,
+        0.64
+      ],
+      "PINN": [
+        0.1404,
+        0.077
+      ]
+    },
+    "escenarioB_pct_negativos": {
+      "MLP": 8.3333,
+      "PINN": 0.0
+    },
+    "escenarioB_ratio_test_val": {
+      "MLP": 2.4034,
+      "PINN": 0.7339
+    },
+    "escenarioB_RMSE_medio_por_semilla": {
+      "Mecanicista": [
+        0.8174,
+        1.1956,
+        0.9621,
+        0.4654,
+        0.898
+      ],
+      "Random Forest": [
+        3.9207,
+        3.8325,
+        4.1203,
+        4.1379,
+        3.9498
+      ],
+      "MLP": [
+        1.5928,
+        4.3729,
+        3.0611,
+        3.5301,
+        1.9074
+      ],
+      "PINN": [
+        1.0428,
+        1.2641,
+        1.0769,
+        0.4543,
+        0.4683
+      ]
+    },
+    "error_parte2_MLP_semilla0": {
+      "S_error_max_gL": 7.437577,
+      "t_S_max_h": 16.494983,
+      "MAE_S_antes": 1.792031,
+      "MAE_S_despues": 1.247151
+    }
+  },
+  "semillas": {
+    "SEED": 42,
+    "select_seeds": [
+      100,
+      101,
+      102
+    ],
+    "seeds_finales": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "versiones_clave": "torch 2.15.0+cpu, numpy 2.5.3, scipy 1.18.1, pandas 3.0.6, sklearn 1.9.1, Python 3.14.4; CPU (CUDA si disponible)"
+}

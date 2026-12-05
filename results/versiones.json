@@ -1,0 +1,11 @@
+{
+  "python": "3.12.14",
+  "numpy": "2.5.3",
+  "scipy": "1.18.1",
+  "pandas": "3.0.6",
+  "torch": "2.15.0+cpu",
+  "matplotlib": "3.11.2",
+  "scikit-learn": "1.9.1",
+  "plataforma": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+  "device": "cpu"
+}

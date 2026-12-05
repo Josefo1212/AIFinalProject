@@ -343,6 +343,7 @@ class NeuralTrainer:
         patience: int = 500,
         min_delta: float = 1e-9,
         device: str | torch.device | None = None,
+        positive_output: bool | None = None,
     ) -> None:
         """Configura el entrenamiento sin ejecutarlo todavía.
 
@@ -397,6 +398,7 @@ class NeuralTrainer:
         self.lbfgs = bool(lbfgs)
         self.lbfgs_max_iter = int(lbfgs_max_iter)
         self.verbose = bool(verbose)
+        self.positive_output = positive_output
         self.dtype = torch.float64
         self.scales = torch.tensor(
             self.normalizer.scales, dtype=self.dtype, device=self.device
@@ -420,7 +422,7 @@ class NeuralTrainer:
         self.net = FermentationNet(
             hidden_layers=self.hidden_layers,
             width=self.width,
-            positive=self.physics,
+            positive=self.positive_output if self.positive_output is not None else self.physics,
         )
         self.net.to(device=self.device, dtype=self.dtype)
 
@@ -508,7 +510,13 @@ class NeuralTrainer:
     ) -> tuple[torch.Tensor, tuple[float, float, float, float]]:
         """Calcula la pérdida total y devuelve sus cuatro componentes."""
         prediccion = self.net(self.t_data)
-        perdida_datos = torch.mean((prediccion - self.y_data) ** 2)
+        if self._masked:
+            # Pérdida de datos con máscara (n,3): ignora variables ausentes,
+            # no elimina la fila. NaN ya sustituido por 0 donde mask=0.
+            error2 = self._mask_data * (prediccion - self.y_data) ** 2
+            perdida_datos = torch.sum(error2) / torch.sum(self._mask_data).clamp(min=1e-12)
+        else:
+            perdida_datos = torch.mean((prediccion - self.y_data) ** 2)
         prediccion_ci = self.net(self.t_ci)
         perdida_ci = torch.mean((prediccion_ci - self.y_ci) ** 2)
         if self.physics and lam_efectiva > 0.0:
@@ -544,7 +552,12 @@ class NeuralTrainer:
         self.net.eval()
         with torch.no_grad():
             prediccion = self.net(self.t_val)
-            perdida = torch.mean((prediccion - self.y_val) ** 2)
+            if getattr(self, "_mask_val", None) is not None:
+                mv = self._mask_val
+                error2 = mv * (prediccion - self.y_val) ** 2
+                perdida = torch.sum(error2) / torch.sum(mv).clamp(min=1e-12)
+            else:
+                perdida = torch.mean((prediccion - self.y_val) ** 2)
         self.net.train()
         return float(perdida.detach())
 
@@ -592,14 +605,71 @@ class NeuralTrainer:
         _, partes = self._compute_loss(lam_efectiva)
         self._record(partes)
 
-    def fit(self, t_obs: np.ndarray, y_obs: np.ndarray) -> NeuralTrainer:
-        """Entrena la red con las mediciones y devuelve ``self``."""
+    def fit(
+        self,
+        t_obs: np.ndarray,
+        y_obs: np.ndarray,
+        mask: np.ndarray | None = None,
+        batch: np.ndarray | None = None,
+        ic: np.ndarray | None = None,
+    ) -> NeuralTrainer:
+        """Entrena la red con las mediciones y devuelve ``self``.
+
+        Parámetros adicionales (opcionales; sin ellos el comportamiento es
+        idéntico a la versión mono-lote original):
+
+        - ``mask``: array booleano (n,3); False marca una variable ausente en
+          una muestra. Esas entradas se ignoran en la pérdida de datos y en la
+          de validación; no se eliminan filas. ``NaN`` en ``y_obs`` se trata
+          automáticamente como enmascarado.
+        - ``batch``: array (n,) con el id de lote por muestra. Si hay varios
+          lotes, la física se evalúa por lote en su propio intervalo temporal,
+          la pérdida de datos se agrupa enmascarada, y la condición inicial
+          (CI) se impone por lote. El tiempo debe venir ya relativo por lote
+          (p. ej. ``t - t_primera_muestra``).
+        - ``ic``: array (n_lotes,3) con la condición inicial (X0,S0,P0) por
+          lote. ``None`` usa los parámetros del ``FermentationModel``.
+        """
         tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
         observaciones = np.asarray(y_obs, dtype=float)
         if observaciones.shape != (tiempos.size, 3):
             raise ValueError("y_obs debe tener forma (len(t_obs), 3).")
         if tiempos.size < 2:
             raise ValueError("Se requieren al menos dos mediciones.")
+
+        n = tiempos.size
+        # --- máscara (n,3): NaN en y_obs se trata como variable ausente ---
+        mascara = np.ones((n, 3), dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
+        if mascara.shape != (n, 3):
+            raise ValueError("mask debe tener forma (len(t_obs), 3).")
+        mascara = mascara & np.isfinite(observaciones)
+        obs_limpia = np.where(mascara, observaciones, 0.0)
+        self._masked = bool((~mascara).any())
+
+        # --- lotes: por defecto un solo lote ---
+        if batch is None:
+            lotes = np.zeros(n, dtype=int)
+        else:
+            lotes = np.asarray(batch).reshape(-1)
+            if lotes.shape[0] != n:
+                raise ValueError("batch debe tener len(t_obs).")
+            # reindexar a 0..k-1 preservando orden de aparición
+            _, lotes = np.unique(lotes, return_inverse=True)
+        n_lotes = int(lotes.max()) + 1
+
+        if ic is None:
+            ic_arr = np.tile(
+                np.array([
+                    self.model.params["X0"],
+                    self.model.params["S0"],
+                    self.model.params["P0"],
+                ], dtype=float),
+                (n_lotes, 1),
+            )
+        else:
+            ic_arr = np.asarray(ic, dtype=float)
+            if ic_arr.shape != (n_lotes, 3):
+                raise ValueError(f"ic debe tener forma ({n_lotes},3).")
 
         self._reset_network()
         self.best_val = None
@@ -613,28 +683,40 @@ class NeuralTrainer:
             device=self.device,
         )
         self.y_data = torch.tensor(
-            self.normalizer.transform_y(observaciones),
+            self.normalizer.transform_y(obs_limpia),
             dtype=self.dtype,
             device=self.device,
         )
-        inicial = np.array([[
-            self.model.params["X0"],
-            self.model.params["S0"],
-            self.model.params["P0"],
-        ]])
-        self.t_ci = torch.zeros((1, 1), dtype=self.dtype, device=self.device)
-        self.y_ci = torch.tensor(
-            self.normalizer.transform_y(inicial),
-            dtype=self.dtype,
-            device=self.device,
-        )
-        self.t_col = torch.linspace(
-            0.0,
-            1.0,
-            self.n_collocation,
-            dtype=self.dtype,
-            device=self.device,
-        ).reshape(-1, 1)
+        self._mask_data = torch.tensor(mascara.astype(float), dtype=self.dtype, device=self.device)
+
+        # --- condición inicial por lote, en su tiempo mínimo normalizado ---
+        # Mono-lote: CI en t=0 con los parámetros del modelo (comportamiento original).
+        t_norm = self.normalizer.transform_t(tiempos)
+        ci_t_list, ci_y_list = [], []
+        for b in range(n_lotes):
+            idx = np.flatnonzero(lotes == b)
+            if n_lotes == 1:
+                t_min_b = 0.0
+            else:
+                t_min_b = float(np.min(t_norm[idx])) if idx.size else 0.0
+            ci_t_list.append([t_min_b])
+            ci_y_list.append(self.normalizer.transform_y(ic_arr[b].reshape(1, 3))[0])
+        self.t_ci = torch.tensor(ci_t_list, dtype=self.dtype, device=self.device)
+        self.y_ci = torch.tensor(np.array(ci_y_list), dtype=self.dtype, device=self.device)
+
+        # --- puntos de colocación para la física ---
+        if n_lotes == 1:
+            t_col_list = [torch.linspace(0.0, 1.0, self.n_collocation, dtype=self.dtype, device=self.device)]
+        else:
+            t_col_list = []
+            for b in range(n_lotes):
+                idx = np.flatnonzero(lotes == b)
+                lo = float(np.min(t_norm[idx])) if idx.size else 0.0
+                hi = float(np.max(t_norm[idx])) if idx.size else 1.0
+                t_col_list.append(
+                    torch.linspace(lo, hi, self.n_collocation, dtype=self.dtype, device=self.device)
+                )
+        self.t_col = torch.cat(t_col_list).reshape(-1, 1)
         self.t_col.requires_grad_(True)
 
         self.t_val: torch.Tensor | None = None
@@ -652,8 +734,12 @@ class NeuralTrainer:
                 dtype=self.dtype,
                 device=self.device,
             )
+            mascara_val = np.isfinite(y_val)
+            self._mask_val = torch.tensor(
+                mascara_val.astype(float), dtype=self.dtype, device=self.device
+            )
             self.y_val = torch.tensor(
-                self.normalizer.transform_y(y_val),
+                self.normalizer.transform_y(np.where(mascara_val, y_val, 0.0)),
                 dtype=self.dtype,
                 device=self.device,
             )
@@ -753,12 +839,17 @@ class NeuralTrainer:
             for nombre, parametro in self.log_params.items()
         }
 
-    def physics_violation(self, n: int = 500) -> float:
+    def physics_violation(self, n: int = 500, params: Mapping[str, Any] | None = None) -> float:
         """Residuo físico medio absoluto en g/(L·h) sobre todo el lote.
 
         Se usan las constantes verdaderas del ``FermentationModel`` para que la
         métrica sea comparable entre modelos, incluso en la PINN inversa. El
         valor es la media temporal de la suma de los tres residuos absolutos.
+
+        Con ``params`` se pasa un diccionario alternativo (p. ej. constantes
+        **estimadas**); sin él se usan ``self.model.params`` (comportamiento
+        original). En datos reales se recomienda pasar los parámetros
+        estimados (ver Parte 3).
         """
         if n < 2:
             raise ValueError("n debe ser al menos 2.")
@@ -793,7 +884,7 @@ class NeuralTrainer:
             y[:, 0],
             s_seguro,
             y[:, 2],
-            self.model.params,
+            self.model.params if params is None else params,
         )
         f = torch.stack([f_x, f_s, f_p], dim=1)
         residuo = dy_dt - f
@@ -846,14 +937,72 @@ class MechanisticFitter:
         self.estimated_params: dict[str, float] = {}
         self._estimated_model: FermentationModel | None = None
 
-    def fit(self, t_obs: np.ndarray, y_obs: np.ndarray) -> MechanisticFitter:
-        """Ajusta las constantes y devuelve ``self``."""
+    def fit(
+        self,
+        t_obs: np.ndarray,
+        y_obs: np.ndarray,
+        mask: np.ndarray | None = None,
+        batch: np.ndarray | None = None,
+        ic: np.ndarray | None = None,
+    ) -> MechanisticFitter:
+        """Ajusta las constantes y devuelve ``self``.
+
+        Opciones adicionales (sin ellas el comportamiento es idéntico al
+        original, un solo lote sin máscara):
+
+        - ``mask``: (n,3) booleana; entradas False (o NaN) se ignoran en los
+          residuales **por variable**; no se eliminan filas.
+        - ``batch``: (n,) id de lote; cada lote se simula por separado y los
+          residuales enmascarados se agrupan. El tiempo debe venir relativo
+          por lote (``t - t_primera``).
+        - ``ic``: (n_lotes,3) condición inicial por lote; ``None`` usa los
+          parámetros X0/S0/P0 del modelo.
+        """
         tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
         observaciones = np.asarray(y_obs, dtype=float)
         if observaciones.shape != (tiempos.size, 3):
             raise ValueError("y_obs debe tener forma (len(t_obs), 3).")
         if tiempos.size < 2:
             raise ValueError("Se requieren al menos dos mediciones.")
+
+        n = tiempos.size
+        mascara = np.ones((n, 3), dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
+        if mascara.shape != (n, 3):
+            raise ValueError("mask debe tener forma (len(t_obs), 3).")
+        mascara = mascara & np.isfinite(observaciones)
+        obs = np.where(mascara, observaciones, 0.0)
+        if batch is None:
+            lotes = np.zeros(n, dtype=int)
+        else:
+            lotes = np.asarray(batch).reshape(-1)
+            if lotes.shape[0] != n:
+                raise ValueError("batch debe tener len(t_obs).")
+            _, lotes = np.unique(lotes, return_inverse=True)
+        n_lotes = int(lotes.max()) + 1
+        if ic is None:
+            ic_arr = np.tile(
+                np.array([
+                    self.model.params["X0"], self.model.params["S0"], self.model.params["P0"],
+                ], dtype=float),
+                (n_lotes, 1),
+            )
+        else:
+            ic_arr = np.asarray(ic, dtype=float)
+            if ic_arr.shape != (n_lotes, 3):
+                raise ValueError(f"ic debe tener forma ({n_lotes},3).")
+
+        # grupos: (t_rel, obs, mascara, ic) por lote
+        grupos = []
+        for b in range(n_lotes):
+            idx = np.flatnonzero(lotes == b)
+            tb = tiempos[idx]
+            orden = np.argsort(tb, kind="stable")
+            tb = tb[orden]
+            tb_rel = tb - tb[0]
+            grupos.append((tb_rel, obs[idx][orden], mascara[idx][orden], ic_arr[b]))
+
+        # número de residuales (constante entre evaluaciones)
+        n_valid = int(mascara.sum())
 
         nombres = self.PARAM_NAMES
         escalas = self.normalizer.scales
@@ -868,15 +1017,19 @@ class MechanisticFitter:
             params = dict(self.model.params)
             for nombre, valor in zip(nombres, np.exp(theta)):
                 params[nombre] = float(valor)
-            modelo_trabajo.params = params
-            try:
-                y_sim = modelo_trabajo.simulate(tiempos)
-            except Exception:
-                return np.full(3 * tiempos.size, 1e3)
-            residuo = (y_sim - observaciones) / escalas
-            if not np.all(np.isfinite(residuo)):
-                return np.full(3 * tiempos.size, 1e3)
-            return residuo.ravel()
+            piezas = []
+            for tb_rel, obs_b, masc_b, ic_b in grupos:
+                modelo_trabajo.params = {**params, "X0": float(ic_b[0]), "S0": float(ic_b[1]), "P0": float(ic_b[2])}
+                try:
+                    y_sim = modelo_trabajo.simulate(tb_rel)
+                except Exception:
+                    return np.full(max(n_valid, 1), 1e3)
+                residuo = (y_sim - obs_b) / escalas
+                piezas.append(residuo[masc_b])
+            salida = np.concatenate(piezas) if piezas else np.zeros(max(n_valid, 1))
+            if not np.all(np.isfinite(salida)):
+                return np.full(max(n_valid, 1), 1e3)
+            return salida
 
         resultado = least_squares(
             residuales,
@@ -946,18 +1099,53 @@ class TreeBaseline:
         )
         self.t_min: float | None = None
         self.t_max: float | None = None
+        self._models: list[RandomForestRegressor | None] = []
+        self._masked_fit: bool = False
 
-    def fit(self, t_obs: np.ndarray, y_obs: np.ndarray) -> TreeBaseline:
-        """Entrena un único bosque para las tres concentraciones."""
+    def fit(
+        self,
+        t_obs: np.ndarray,
+        y_obs: np.ndarray,
+        mask: np.ndarray | None = None,
+    ) -> TreeBaseline:
+        """Entrena el bosque para las tres concentraciones.
+
+        Con ``mask`` (n,3) o NaN en ``y_obs``, se **ajusta por variable**: un
+        bosque por salida entrenado solo con las muestras donde esa variable
+        es válida; no se eliminan filas. Sin enmascarado se usa un único
+        bosque multisalida (comportamiento original).
+        """
         tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
         observaciones = np.asarray(y_obs, dtype=float)
         if observaciones.shape != (tiempos.size, 3):
             raise ValueError("y_obs debe tener forma (len(t_obs), 3).")
         if tiempos.size < 2:
             raise ValueError("Se requieren al menos dos mediciones.")
+        mascara = np.ones(observaciones.shape, dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
+        if mascara.shape != observaciones.shape:
+            raise ValueError("mask debe tener la misma forma que y_obs.")
+        mascara = mascara & np.isfinite(observaciones)
         self.t_min = float(np.min(tiempos))
         self.t_max = float(np.max(tiempos))
-        self._model.fit(tiempos.reshape(-1, 1), observaciones)
+        self._masked_fit = bool((~mascara).any())
+        if not self._masked_fit:
+            self._model.fit(tiempos.reshape(-1, 1), observaciones)
+            self._models = []
+        else:
+            self._models = []
+            for col in range(3):
+                validos = mascara[:, col]
+                if validos.sum() < 1:
+                    self._models.append(None)
+                    continue
+                rf = RandomForestRegressor(
+                    n_estimators=self.n_estimators,
+                    random_state=self.random_state,
+                    max_depth=self.max_depth,
+                    n_jobs=-1,
+                )
+                rf.fit(tiempos[validos].reshape(-1, 1), observaciones[validos, col])
+                self._models.append(rf)
         return self
 
     def predict(self, t: np.ndarray) -> np.ndarray:
@@ -966,7 +1154,16 @@ class TreeBaseline:
             raise RuntimeError("El modelo debe entrenarse con fit() antes de predecir.")
         tiempos = np.asarray(t, dtype=float).reshape(-1)
         tiempos_recortados = np.clip(tiempos, self.t_min, self.t_max)
-        return self._model.predict(tiempos_recortados.reshape(-1, 1))
+        entrada = tiempos_recortados.reshape(-1, 1)
+        if self._masked_fit:
+            columnas = []
+            for col, rf in enumerate(self._models):
+                if rf is None:
+                    columnas.append(np.zeros(tiempos.size))
+                else:
+                    columnas.append(rf.predict(entrada))
+            return np.column_stack(columnas)
+        return self._model.predict(entrada)
 
 
 class Evaluator:

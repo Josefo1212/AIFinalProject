@@ -1,5 +1,5 @@
 {
-  "tiempo_total_segundos": 992.0,
+  "tiempo_total_segundos": 1002.84,
   "modo_rapido": false,
   "device": "cpu",
   "nota": "tiempo de Restart&RunAll en este entorno; CPU vs CUDA var\u00eda; MODO_RAPIDO reduce \u00e9pocas/semillas"

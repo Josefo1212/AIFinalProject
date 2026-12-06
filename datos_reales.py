@@ -414,6 +414,14 @@ class RealDataLoader:
                 salida.setdefault(lote, []).append({
                     "k": k, "glucosa_gL": g_gl, "etanol_gL": e_gl, "biomasa": b if b is not None else np.nan,
                 })
+        # duplicados (mismo lote + mismo k)
+        vistos = set()
+        for lote, filas in salida.items():
+            for r in filas:
+                clave = (lote, int(r["k"]))
+                if clave in vistos:
+                    self.auditoria.duplicados += 1
+                vistos.add(clave)
         for lote in salida:
             salida[lote].sort(key=lambda r: r["k"])
         return salida

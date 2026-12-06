@@ -360,7 +360,10 @@ def evaluar_fold(fold: dict[str, Any], cfg: dict[str, Any], seed: int = 0,
             m["Violación física"] = vf_numerica(lambda t: predecir_mecanicista_real(mec, test, t), {**model.params, **est_mecanicista, "X0": test.ic[0], "S0": test.ic[1], "P0": test.ic[2]}, test.t_max)
         elif nombre in ("MLP", "PINN"):
             modelo = mlp if nombre == "MLP" else pinn
-            params_vf = {**model.params, **(est_pinn if nombre == "PINN" else {}), "X0": test.ic[0], "S0": test.ic[1], "P0": test.ic[2]}
+            # VF con PARÁMETROS ESTIMADOS: kinéticos estimados por mecanicista en el mismo train;
+            # para PINN inversa (si aplica) se añaden los aprendidos por la red. (Req. 4.1.)
+            params_vf = {**model.params, **est_mecanicista, **(est_pinn if nombre == "PINN" else {}),
+                         "X0": test.ic[0], "S0": test.ic[1], "P0": test.ic[2]}
             m["Violación física"] = float(modelo.physics_violation(params=params_vf))
         else:
             m["Violación física"] = float("nan")

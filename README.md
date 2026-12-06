@@ -25,7 +25,7 @@ constantes cinéticas. Se evalúa en **sintético** (verdad conocida; Partes 1�
   `results/baseline_numbers.json`.
 - *Datos reales (LOBO B1–B4, `results/resumen.csv`):* **Random Forest 0.913 ± 0.33**, mecanicista 1.053 ± 0.38,
   MLP 1.089 ± 0.30, **PINN 1.297 ± 0.32 g/L**. Aquí la PINN **no** gana al MLP en RMSE (criterio C1 ❌) pero sí
-  en **positividad** (0 % vs 2.95 %) y **violación física** (0.187 vs 1.37); ver veredicto §6.
+  en **positividad** (0 % vs 2.95 %) y **violación física** (0.187 vs 1.19); ver veredicto §6.
 
 ## 2. Problema y pregunta
 
@@ -42,7 +42,7 @@ aceptable, sin producir concentraciones negativas y respetando los balances?
 |---|:--:|---|
 | **C1** PINN RMSE medio de prueba ≤ MLP en LOBO (física no daña) | ❌ | PINN 1.297 vs MLP 1.089 (`results/criterios_exito.csv`) |
 | **C2** PINN 0 % negativos (Softplus) vs MLP >0 % | ✅ | PINN 0.00 % vs MLP 2.95 % |
-| **C3** violación física PINN < MLP (parámetros estimados) | ✅ | PINN 0.187 vs MLP 1.37 g/(L·h) |
+| **C3** violación física PINN < MLP (parámetros estimados) | ✅ | PINN 0.187 vs MLP 1.19 g/(L·h) |
 | **C4** PINN inversa: parámetros en rangos biológicos + error rel. reportado | ✅ | 59/72 = 0.82 (`results/parametros_inversos.csv`); **K_s no identificable** |
 
 Un resultado negativo bien analizado es válido; **C1 no se cumple en datos reales** y se explica.
@@ -168,7 +168,7 @@ PINN 0.082 vs MLP 1.709 vs RF 3.961; mecanicista 0.000. Escenario B PINN 0.861 �
 |---|---:|---:|---:|---:|---:|---:|
 | Random Forest | **0.9133** | 0.3343 | 0.6123 | 0.0883 | — | 0.00 |
 | Mecanicista | 1.0531 | 0.3794 | 0.7276 | 0.0981 | 0.0033 | 0.00 |
-| MLP | 1.0889 | 0.3028 | 0.8026 | 0.1043 | 1.3702 | 2.95 |
+| MLP | 1.0889 | 0.3028 | 0.8026 | 0.1043 | 1.1863 | 2.95 |
 | PINN | 1.2966 | 0.3211 | 0.9334 | 0.1446 | 0.1872 | 0.00 |
 
 *Lectura honesta.* LOBO mide generalización entre **réplicas muy parecidas** (4 lotes ~21 g/L), no a condiciones

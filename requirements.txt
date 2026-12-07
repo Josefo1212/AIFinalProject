@@ -1,11 +1,9 @@
-# Proyecto final IA — PINN fermentación (versiones fijadas; reproducible en entorno limpio)
-# Python >= 3.11 (probado 3.14). CPU suficiente; CUDA opcional (torch usa CUDA si existe).
 numpy==2.5.3
 scipy==1.18.1
 pandas==3.0.6
 scikit-learn==1.9.1
 torch==2.15.0+cpu
---extra-index-url https://download.pytorch.org/whl/cpu   # CPU-only torch; si usas GPU, instala torch==2.15.0
+--extra-index-url https://download.pytorch.org/whl/cpu
 matplotlib==3.11.2
 openpyxl==3.1.5
 tabulate==0.10.0

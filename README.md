@@ -222,14 +222,12 @@ contraste; modelos "malos". `results/analisis_errores.md`. `results/baseline_num
 ## 9. Reproducción
 
 ```bash
-python -m venv .venv && source .venv/bin/activate     # Python >= 3.11 (probado 3.14)
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-# (opcional) descomprimir dataset real TU Delft en  data_raw/   (NO se sube; ver §3; sin él usa CSV procesado)
 jupyter nbconvert --to notebook --execute proyecto_pinn_fermentacion.ipynb --inplace --ExecutePreprocessor.timeout=1200
-# o "Restart & Run All".  MODO_RAPIDO=True reduce épocas/semillas (números README = modo completo).
-python scripts/generar_readme_tablas.py        # tablas markdown desde results/*
-python scripts/verificar_imagenes.py           # comprobar imágenes embebidas
-pytest -q                                       # tests (no-fuga, unidades, balance, positividad, limpieza)
+python scripts/generar_readme_tablas.py
+python scripts/verificar_imagenes.py
+pytest -q
 ```
 
 **Semillas** `SEED=42` + `torch.set_num_threads(1)` + determinismo; CPU o CUDA (`torch.cuda.is_available()`); **no
@@ -242,20 +240,20 @@ locales; **no push**.
 
 ```
 AIFinalProject/
-├── README.md                      # informe (este archivo)
+├── README.md
 ├── requirements.txt  .gitignore
-├── clases.py                      # núcleo (FermentationModel, NeuralTrainer, MechanisticFitter, TreeBaseline, ...)
-├── datos_reales.py                # RealDataLoader + limpieza TU Delft (3.1-3.3, 3.6) + asserts
-├── parte3.py                      # Parte 3: LOBO, máscara, multi-lote, experimentos, inversa, identificabilidad
-├── visualizacion.py               # graficado reutilizable, paleta fija, guardar_figura
-├── proyecto_pinn_fermentacion.ipynb  # notebook narrativo (outputs guardados)
-├── data/processed/fermentaciones_limpias.csv   # CSV pequeño limpio (sí se sube; 65 filas)
-├── data_raw/                      # dataset original TU Delft (NO se sube; ver §3)
-├── figuras/                       # PNG numerados (31), dpi=150, usados aquí
-├── results/                       # resumen.csv, parametros_inversos.csv, baseline_numbers.json, reporte_limpieza.*, ...
-├── tests/                         # pytest: no-fuga, unidades, balance, positividad, limpieza, máscara
-├── scripts/                       # generar_readme_tablas.py, verificar_imagenes.py
-└── docs/guion_presentacion.md     # guion 12 min + 3 min preguntas
+├── clases.py
+├── datos_reales.py
+├── parte3.py
+├── visualizacion.py
+├── proyecto_pinn_fermentacion.ipynb
+├── data/processed/fermentaciones_limpias.csv
+├── data_raw/
+├── figuras/
+├── results/
+├── tests/
+├── scripts/
+└── docs/guion_presentacion.md
 ```
 
 **Créditos / referencias.**

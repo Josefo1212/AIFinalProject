@@ -1,23 +1,3 @@
-"""Parte 3 — evaluación sin fuga (LOBO) de los 4 métodos + PINN inversa en datos reales.
-
-Protocolo declarado (aplicado IGUAL a todos los métodos):
-- Partición **por lote completo** (Leave-One-Batch-Out sobre B1–B4). En cada
-  fold, validación interna = un segundo lote (rotación test=Bi, val=B(i+1));
-  train = los otros 2. Prueba evaluada **una sola vez** por fold.
-- **Condición inicial conocida** ("se conoce el estado inicial"): el lote
-  aporta SU PROPIA primera muestra como condición inicial; ningún lote tiene
-  t=0; se reescala t'=t−t_primera. X0/S0/P0 por lote; si una variable está
-  enmascarada en la primera muestra (p. ej. B2 S1) se usa su primer valor
-  válido. Nunca se usa información de otro lote para la CI ni para la
-  normalización. FB nunca entra al entrenamiento batch.
-- **Normalizador ajustado solo con train** del fold.
-- **Máscara por variable** (n,3); no se eliminan filas.
-
-Métricas (g/L): RMSE y MAE por variable X,S,P y media; RMSE normalizado por
-rango de train; violación física (VF) con **parámetros estimados**; %negativos.
-En PINN inversa el "valor de referencia" es el ajuste mecanicista sobre TODOS
-los lotes batch (no es una verdad absoluta; no se llama "true").
-"""
 
 from __future__ import annotations
 
@@ -36,10 +16,10 @@ from clases import (
 )
 from datos_reales import ESCALAS_REALES, LOTES_BATCH, LoteReal
 
-NOMBRES_PARAM = list(MechanisticFitter.PARAM_NAMES)  # mu_max, K_s, Y_xs, Y_ps, alpha, beta
+NOMBRES_PARAM = list(MechanisticFitter.PARAM_NAMES)
 VARIABLES = ("X", "S", "P")
 
-# rangos biológicamente razonables para el veredicto de identificabilidad
+
 RANGOS_PLAUSIBLES: dict[str, tuple[float, float]] = {
     "mu_max": (0.05, 1.5), "K_s": (1e-3, 50.0), "Y_xs": (0.02, 0.5), "Y_ps": (0.2, 0.6),
     "alpha": (1e-3, 1.0), "beta": (1e-3, 1.0),
@@ -81,18 +61,17 @@ def config(modo_rapido: bool = False, **kwargs: Any) -> dict[str, Any]:
     return cfg
 
 
-# ---------------------------------------------------------------------------
+
 @dataclass
 class Preparado:
-    """Lote real re-escalado a t'=0 con máscara e IC."""
 
     nombre: str
-    t: np.ndarray          # t' = t - t_primera, creciente, t'[0]=0
-    y: np.ndarray          # (n,3) valores observados (NaN→0 donde mask=False se ignora)
-    mask: np.ndarray       # (n,3) bool
-    ic: np.ndarray         # (3,) condición inicial (X0,S0,P0)
-    t_abs: np.ndarray      # tiempos originales
-    y_obs_raw: np.ndarray  # (n,3) con NaN donde mask=False
+    t: np.ndarray
+    y: np.ndarray
+    mask: np.ndarray
+    ic: np.ndarray
+    t_abs: np.ndarray
+    y_obs_raw: np.ndarray
 
     @property
     def t_max(self) -> float:
@@ -100,7 +79,6 @@ class Preparado:
 
 
 def ic_de_lote(lote: LoteReal) -> np.ndarray:
-    """CI conocida: primera muestra; variable enmascarada → primer valor válido."""
     x0 = float(lote.X[0])
     p0 = float(lote.P[0])
     s_valid = lote.S[lote.mask[:, 1]]
@@ -110,7 +88,6 @@ def ic_de_lote(lote: LoteReal) -> np.ndarray:
 
 
 def preparar_lote(lote: LoteReal) -> Preparado:
-    """Reescala a t'=0, rellena NaN con 0 (ignorados por máscara)."""
     t = lote.t - lote.t[0]
     y_raw = lote.y.copy()
     y_filled = np.where(lote.mask, np.nan_to_num(y_raw, nan=0.0), 0.0)
@@ -121,13 +98,12 @@ def preparar_lote(lote: LoteReal) -> Preparado:
 
 
 def submuestrear(prep: Preparado, k: int, seed: int = 0, conservar_finales: bool = False) -> Preparado:
-    """Submuestreo reproducible a k puntos; siempre conserva t'=0 (la CI)."""
     n = len(prep.t)
     k = int(max(2, min(k, n)))
     if k >= n:
         return prep
     rng = np.random.default_rng(seed)
-    # índices equiespaciados + jitter reproducible, siempre incluye 0
+
     base = np.linspace(0, n - 1, k).round().astype(int)
     idx = np.sort(np.unique(np.concatenate([[0], base, rng.integers(0, n, size=max(0, k - len(base)))])))[:k]
     idx = np.sort(np.unique(np.concatenate([[0], idx])))
@@ -139,9 +115,8 @@ def submuestrear(prep: Preparado, k: int, seed: int = 0, conservar_finales: bool
     )
 
 
-# ---------------------------------------------------------------------------
+
 def modelo_real(nombre_fold: str, params_train: np.ndarray | None = None) -> FermentationModel:
-    """FermentationModel con escalas reales; X0/S0/P0 por protocolo de CI conocida."""
     p = dict(ESCALAS_REALES)
     if params_train is not None:
         p["X0"], p["S0"], p["P0"] = float(params_train[0]), float(params_train[1]), float(params_train[2])
@@ -156,13 +131,12 @@ def _pool(train: list[Preparado]) -> tuple[np.ndarray, np.ndarray, np.ndarray, n
 
 
 def _normalizer_train(model: FermentationModel, train: list[Preparado], t_max: float) -> Normalizer:
-    """Normalizer SOLO con datos de train (anti-fuga); t_max del train pooled."""
     t, y, m, _, _ = _pool(train)
     model.params["t_total"] = float(t_max)
     y_para_norm = np.where(m, y, np.nan)
-    # escalas de X/P/S de train enmascarado; s_scale = S0 de train
+
     norm = Normalizer(model, np.where(m, y, 0.0))
-    # recalcular x_scale/p_scale ignorando enmascarados
+
     xs = np.concatenate([p.y[p.mask[:, 0], 0] for p in train]) if train else np.array([model.params["X0"]])
     ps = np.concatenate([p.y[p.mask[:, 2], 2] for p in train]) if train else np.array([model.params["P0"]])
     norm.x_scale = max(float(np.max(xs)) if xs.size else model.params["X0"], norm.min_scale)
@@ -173,7 +147,6 @@ def _normalizer_train(model: FermentationModel, train: list[Preparado], t_max: f
 
 
 def rangos_train(train: list[Preparado]) -> np.ndarray:
-    """Rango (max-min) por variable enmascarada en train (para RMSE normalizado)."""
     rangos = np.ones(3)
     for col in range(3):
         vals = np.concatenate([p.y[p.mask[:, col], col] for p in train]) if train else np.array([1.0])
@@ -182,7 +155,7 @@ def rangos_train(train: list[Preparado]) -> np.ndarray:
     return rangos
 
 
-# ---------------------------------------------------------------------------
+
 def ajustar_mecanicista_real(model: FermentationModel, norm: Normalizer, train: list[Preparado]) -> MechanisticFitter:
     t, y, m, b, ic = _pool(train)
     fitter = MechanisticFitter(model, norm).fit(t, y, mask=m, batch=b, ic=ic)
@@ -190,7 +163,6 @@ def ajustar_mecanicista_real(model: FermentationModel, norm: Normalizer, train: 
 
 
 def predecir_mecanicista_real(fitter: MechanisticFitter, prep: Preparado, t_eval: np.ndarray) -> np.ndarray:
-    """Predice por lote con SU propia CI (protocolo conocido)."""
     t_eval = np.asarray(t_eval, float)
     est = dict(fitter.estimated_params)
     est["X0"], est["S0"], est["P0"] = prep.ic
@@ -211,7 +183,7 @@ def ajustar_rf_real(norm: Normalizer, train: list[Preparado], cfg: dict[str, Any
 
 def _ajustar_nn_real(model, norm, train, val, cfg, seed, physics, lam, learn_params=None, positive_output=None, lbfgs=None):
     t, y, m, b, ic = _pool(train)
-    # validación interna: otro lote, no el de prueba
+
     if val is not None:
         tv, yv, mv = val.t, np.where(val.mask, val.y, np.nan), val.mask
         yv = np.where(mv, val.y_obs_raw, np.nan)
@@ -233,9 +205,8 @@ def predecir_nn_real(modelo, prep: Preparado, t_eval: np.ndarray) -> np.ndarray:
     return np.asarray(modelo.predict(np.asarray(t_eval, float)), dtype=float)
 
 
-# ---------------------------------------------------------------------------
+
 def vf_numerica(predict_fn, params: dict[str, float], t_max: float, n: int = 300) -> float:
-    """Violación física numérica (derivada por diferencias finitas) con params dados."""
     modelo = FermentationModel(params)
     t = np.linspace(0.0, t_max, n)
     y = np.asarray(predict_fn(t), dtype=float)
@@ -247,7 +218,6 @@ def vf_numerica(predict_fn, params: dict[str, float], t_max: float, n: int = 300
 
 
 def metricas_mascara(y_true: np.ndarray, y_pred: np.ndarray, mask: np.ndarray, rangos: np.ndarray) -> dict[str, float]:
-    """RMSE/MAE por variable enmascarada + media + RMSE normalizado por rango. %negativos denso aparte."""
     y_true = np.asarray(y_true, float); y_pred = np.asarray(y_pred, float); mask = np.asarray(mask, bool)
     m = mask & np.isfinite(y_true)
     err = (y_pred - y_true)
@@ -272,9 +242,8 @@ def negatividad_densa(pred_dense: np.ndarray) -> float:
     return float(100.0 * np.mean(np.asarray(pred_dense, float) < 0.0))
 
 
-# ---------------------------------------------------------------------------
+
 def folds_lobo(lotes: dict[str, LoteReal], nombres: tuple[str, ...] = LOTES_BATCH):
-    """Leave-One-Batch-Out. test=Bi, val=B(i+1 mod k), train=resto. FB excluido."""
     preps = {nom: preparar_lote(lotes[nom]) for nom in nombres}
     k = len(nombres)
     for i, test_nom in enumerate(nombres):
@@ -288,7 +257,6 @@ def folds_lobo(lotes: dict[str, LoteReal], nombres: tuple[str, ...] = LOTES_BATC
 
 
 def assert_sin_fuga(fold: dict[str, Any]) -> None:
-    """Test anti-fuga: ningún lote de prueba/validación aparece en train; normalizer solo train."""
     test_nom = fold["test"]; val_nom = fold["val"]
     train_noms = {p.nombre for p in fold["train"]}
     assert test_nom not in train_noms, f"FUGA: {test_nom} en train"
@@ -300,12 +268,11 @@ def assert_sin_fuga(fold: dict[str, Any]) -> None:
 LOTE_FEDBATCH = "FB"
 
 
-# ---------------------------------------------------------------------------
+
 def evaluar_fold(fold: dict[str, Any], cfg: dict[str, Any], seed: int = 0,
                  k_puntos: int | None = None, lam: float | None = None,
                  positive_output: bool | None = None, lbfgs: bool | None = None,
                  subseed: int = 0) -> list[dict[str, Any]]:
-    """Entrena los 4 métodos en un fold LOBO y evalúa prueba una sola vez. Sin fuga."""
     assert_sin_fuga(fold)
     train = fold["train"]
     if k_puntos is not None:
@@ -313,7 +280,7 @@ def evaluar_fold(fold: dict[str, Any], cfg: dict[str, Any], seed: int = 0,
     test = fold["test_prep"]; val = fold["val_prep"]
     rangos = rangos_train(train)
 
-    # escalas de train (promedio de lotes de train, nunca test)
+
     ic_train = np.array([p.ic for p in train])
     params_train = np.array([np.nanmean(ic_train, axis=0)])
     model = modelo_real(fold["test"], params_train.reshape(-1) if params_train.size else None)
@@ -324,14 +291,14 @@ def evaluar_fold(fold: dict[str, Any], cfg: dict[str, Any], seed: int = 0,
     lam = cfg["lam"] if lam is None else lam
     predicciones_densas = {}
 
-    # --- mecanicista ---
+
     mec = ajustar_mecanicista_real(model, norm, train)
     t_obs_test = test.t
-    # --- RF ---
+
     rf = ajustar_rf_real(norm, train, cfg, seed)
-    # --- MLP ---
+
     mlp = _ajustar_nn_real(model, norm, train, val, cfg, seed, physics=False, lam=0.0, lbfgs=lbfgs)
-    # --- PINN ---
+
     pinn = _ajustar_nn_real(model, norm, train, val, cfg, seed, physics=True, lam=lam,
                             positive_output=positive_output, lbfgs=lbfgs)
 
@@ -360,8 +327,8 @@ def evaluar_fold(fold: dict[str, Any], cfg: dict[str, Any], seed: int = 0,
             m["Violación física"] = vf_numerica(lambda t: predecir_mecanicista_real(mec, test, t), {**model.params, **est_mecanicista, "X0": test.ic[0], "S0": test.ic[1], "P0": test.ic[2]}, test.t_max)
         elif nombre in ("MLP", "PINN"):
             modelo = mlp if nombre == "MLP" else pinn
-            # VF con PARÁMETROS ESTIMADOS: kinéticos estimados por mecanicista en el mismo train;
-            # para PINN inversa (si aplica) se añaden los aprendidos por la red. (Req. 4.1.)
+
+
             params_vf = {**model.params, **est_mecanicista, **(est_pinn if nombre == "PINN" else {}),
                          "X0": test.ic[0], "S0": test.ic[1], "P0": test.ic[2]}
             m["Violación física"] = float(modelo.physics_violation(params=params_vf))
@@ -374,9 +341,8 @@ def evaluar_fold(fold: dict[str, Any], cfg: dict[str, Any], seed: int = 0,
     return filas
 
 
-# ---------------------------------------------------------------------------
+
 def corr_jacobiano(fitter: MechanisticFitter, nombres: list[str]) -> np.ndarray:
-    """Correlación entre columnas del Jacobiano de least_squares (identificabilidad)."""
     jac = np.asarray(fitter.result.jac, float)
     k = len(nombres)
     C = np.eye(k)
@@ -393,7 +359,6 @@ def corr_jacobiano(fitter: MechanisticFitter, nombres: list[str]) -> np.ndarray:
 
 def profile_1d(fitter: MechanisticFitter, model: FermentationModel, nombre: str,
                factores: np.ndarray, train_preps: list[Preparado]) -> tuple[np.ndarray, np.ndarray]:
-    """Perfil de la función de costo: fija `nombre` en factor×óptimo, re-optimiza el resto."""
     opt = fitter.fitted_params[nombre]
     t, y, m, b, ic = _pool(train_preps)
     nombres = [n for n in NOMBRES_PARAM if n != nombre]
@@ -402,7 +367,7 @@ def profile_1d(fitter: MechanisticFitter, model: FermentationModel, nombre: str,
     for bb in range(int(b.max()) + 1):
         idx = np.flatnonzero(b == bb)
         tb = t[idx]; o = np.argsort(tb); tb = tb[o]; grupos.append((tb - tb[0], np.where(m[idx][o], y[idx][o], 0.0), m[idx][o], ic[bb]))
-    # grupos (t_rel, obs, mask, ic)
+
     def costo_fijado(valor_fijo: float) -> float:
         def resid(theta_free):
             params = dict(fitter.estimated_params); params[nombre] = valor_fijo
@@ -427,11 +392,10 @@ def profile_1d(fitter: MechanisticFitter, model: FermentationModel, nombre: str,
     return xs, ys
 
 
-# ---------------------------------------------------------------------------
+
 def ajustar_inversa_real(model: FermentationModel, norm: Normalizer, prep: Preparado | None,
                          train: list[Preparado] | None, cfg: dict[str, Any], seed: int,
                          referencia: dict[str, float] | None = None) -> dict[str, Any]:
-    """PINN inversa en datos reales. Por lote (prep) o pooled (train)."""
     tr = _ajustar_nn_real(model, norm, train if train is not None else [prep], None, cfg, seed,
                           physics=True, lam=cfg["lam"], learn_params=NOMBRES_PARAM)
     est = tr.estimated_params
@@ -447,13 +411,12 @@ def ajustar_inversa_real(model: FermentationModel, norm: Normalizer, prep: Prepa
     }
 
 
-# ---------------------------------------------------------------------------
-# Experimentos sintéticos (verdad conocida)
-# ---------------------------------------------------------------------------
+
+
+
 def entrenar_metodos_sintetico(model: FermentationModel, split, norm: Normalizer, seed: int,
                                cfg: dict[str, Any], lam: float | None = None,
                                positive_output: bool | None = None, lbfgs: bool | None = None) -> dict[str, Any]:
-    """Los 4 métodos sobre un split sintético mono-lote (interfaz fit/predict)."""
     lam = cfg["lam"] if lam is None else lam
     mec = MechanisticFitter(model, norm).fit(split.t_train, split.y_train)
     rf = TreeBaseline(n_estimators=cfg["rf_n_estimators"], random_state=seed, max_depth=cfg["rf_max_depth"]).fit(split.t_train, split.y_train)
@@ -472,7 +435,6 @@ def entrenar_metodos_sintetico(model: FermentationModel, split, norm: Normalizer
 
 def experimento_ruido_sintetico(model: FermentationModel, niveles: list[float], seeds: list[int],
                                 cfg: dict[str, Any], n_puntos: int = 16) -> list[dict[str, Any]]:
-    """Sweep de ruido 0/2/5/10/20 % en sintético con verdad conocida; 4 métodos + bandas."""
     from clases import SyntheticDataGenerator, MeasurementSplit
     t_dense = np.linspace(0.0, model.params["t_total"], 300)
     y_true = model.simulate(t_dense)
@@ -496,7 +458,6 @@ def experimento_ruido_sintetico(model: FermentationModel, niveles: list[float], 
 
 def experimento_extrapolacion_sintetico(model: FermentationModel, t_max_train: float, cfg: dict[str, Any],
                                         n_puntos: int = 16, seed: int = 0, ruido: float = 0.0) -> list[dict[str, Any]]:
-    """Entrena en t≤t_max_train (12 h) y evalúa en todo el lote (36 h)."""
     from clases import SyntheticDataGenerator, MeasurementSplit
     t_total = model.params["t_total"]
     t_dense = np.linspace(0.0, t_total, 300)
@@ -506,7 +467,7 @@ def experimento_extrapolacion_sintetico(model: FermentationModel, t_max_train: f
     split = MeasurementSplit(t_obs, y_obs)
     norm = Normalizer(model, split.y_train)
     modelos = entrenar_metodos_sintetico(model, split, norm, seed, cfg)
-    # evaluar separado: interpolación (t≤t_max_train) vs extrapolación (t>t_max_train)
+
     filas = []
     for nombre, mdl in modelos.items():
         pred = mdl.predict(t_dense)
@@ -517,6 +478,6 @@ def experimento_extrapolacion_sintetico(model: FermentationModel, t_max_train: f
                           "RMSE X": float(np.sqrt(np.mean(e[:, 0] ** 2))),
                           "RMSE S": float(np.sqrt(np.mean(e[:, 1] ** 2))),
                           "RMSE P": float(np.sqrt(np.mean(e[:, 2] ** 2)))})
-        # curva predicha completa para la figura
+
         filas[-1]["_pred"] = pred; filas[-1]["_t_dense"] = t_dense; filas[-1]["_y_true"] = y_true
     return filas

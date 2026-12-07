@@ -1,5 +1,3 @@
-<!-- Tablas autogeneradas desde results/* por scripts/generar_readme_tablas.py; no editar a mano. -->
-
 ## Tabla resumen final (results/resumen.csv)
 
 | método        | escenario                     |   n |   RMSE medio |   RMSE std |   MAE medio | RMSE_norm   | VF     |   %neg |

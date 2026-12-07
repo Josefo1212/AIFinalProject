@@ -1,4 +1,3 @@
-"""Verifica que cada imagen referenciada en README.md existe en el repo."""
 from __future__ import annotations
 import re, sys
 from pathlib import Path

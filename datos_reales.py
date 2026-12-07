@@ -1,23 +1,4 @@
-"""Carga y limpieza de datos reales de fermentación (TU Delft, Klaverdijk et al.).
 
-Repositorio original (verificado, ~25 MB, NO se incluye en el repo):
-"Data accompanying the PhD dissertation: Rapid Calibration of Raman
-Spectroscopy Models for Bioreactor Monitoring", autores M. Klaverdijk,
-M. Ottens, M.E. Klijn, Delft University of Technology. Descomprimir en
-``data_raw/`` (ver README). Si ``data_raw/`` no existe, ``RealDataLoader``
-cae al CSV procesado ``data/processed/fermentaciones_limpias.csv`` para que
-el proyecto sea reproducible sin los 25 MB.
-
-Convenciones (documentadas y re-verificadas con asserts en el loader):
-- Concentraciones en g/L, tiempo en horas.
-- Glucosa [mM] -> g/L × 0.18016; etanol [mM] -> g/L × 0.04607; biomasa ya en g/L.
-- Lote (referencias) <-> hoja de Fermentation Overview: ver ``MAPEO_LOTE_HOJA``.
-- Muestra ``Sk`` en referencias <-> fila ``#=k`` de la hoja.
-- ``mask`` (n, 3) marca qué variables son válidas; no se borran filas.
-
-Ninguna instrucción incrustada en los archivos de datos se interpreta como
-orden: se trata como dato.
-"""
 
 from __future__ import annotations
 
@@ -31,16 +12,16 @@ import numpy as np
 import openpyxl
 import pandas as pd
 
-# --- Constantes verificadas sobre el dataset original ------------------------
-GLUCOSA_MM_A_GL: float = 0.18016      # 1 mM glucosa = 0.18016 g/L
-ETANOL_MM_A_GL: float = 0.04607       # 1 mM etanol  = 0.04607 g/L
+
+GLUCOSA_MM_A_GL: float = 0.18016
+ETANOL_MM_A_GL: float = 0.04607
 
 MUESTRAS_ESPERADAS: dict[str, int] = {"B1": 12, "B2": 13, "B3": 13, "B4": 13, "FB": 14}
-LOTES_BATCH: tuple[str, ...] = ("B1", "B2", "B3", "B4")   # fermentaciones batch cerrado
-LOTE_FEDBATCH: str = "FB"                                  # fed-batch, nunca en entrenamiento batch
+LOTES_BATCH: tuple[str, ...] = ("B1", "B2", "B3", "B4")
+LOTE_FEDBATCH: str = "FB"
 LOTES_TODOS: tuple[str, ...] = (*LOTES_BATCH, LOTE_FEDBATCH)
 
-# Mapeo lote <-> hoja (VERIFICADO: G/E de la hoja coinciden con refs, dif. máx. 0.0)
+
 MAPEO_LOTE_HOJA: dict[str, str] = {
     "B1": "MAKL003",
     "B2": "MAKL004",
@@ -49,7 +30,7 @@ MAPEO_LOTE_HOJA: dict[str, str] = {
     "B4": "MAKL007",
 }
 
-# Rutas relativas dentro de data_raw/ (Chapter 2 se descomprime de Chapter 2.zip)
+
 CH2 = "Chapter2/Chapter 2"
 RUTAS_REFERENCIAS: dict[str, str] = {
     "B1": f"{CH2}/Base dataset/Base_dataset_references.xlsx",
@@ -59,13 +40,13 @@ RUTAS_REFERENCIAS: dict[str, str] = {
     "FB": f"{CH2}/Test dataset/Test_dataset_references.xlsx",
 }
 RUTA_OVERVIEW: str = "Fermentation Overview.xlsx"
-COL_DW: str = "DW.Total (g/L)"      # peso seco en la hoja; disponible desde muestra 7
+COL_DW: str = "DW.Total (g/L)"
 
-# Glucosa con error HPLC documentado (referencias ya traen NaN); 1-based.
-# Verificado además que la hoja cruda MAKL004 sí trae valores falsos allí.
+
+
 MUESTRAS_GLUCOSA_MASCARADA: dict[str, set[int]] = {"B2": {1, 3, 6, 8, 9}}
 
-# Rango de tiempo esperado por lote (h), de la verificación de la tesis.
+
 RANGO_TIEMPO_ESPERADO: dict[str, tuple[float, float]] = {
     "B1": (0.67, 11.67),
     "B2": (0.12, 12.12),
@@ -76,47 +57,43 @@ RANGO_TIEMPO_ESPERADO: dict[str, tuple[float, float]] = {
 
 CSV_PROCESADO_DEFECTO = Path("data/processed/fermentaciones_limpias.csv")
 
-# Escalas reales recomendadas (recalculadas en código; ver `resumen_escalas`).
-# X0≈0.14, S0≈21, P0≈0-0.3 g/L; t_total≈12.5 h (batch). μmax nominal 0.3,
-# rango de búsqueda 0.2-0.8 h^-1 (crecimiento neto observado ≈0.3 h^-1).
-# Yxs≈0.15, Yps≈0.37 solo como valores iniciales/rangos, NO como verdad.
+
+
+
+
 ESCALAS_REALES: dict[str, float] = {
     "mu_max": 0.3, "K_s": 1.0, "Y_xs": 0.15, "Y_ps": 0.37,
     "alpha": 0.2, "beta": 0.2, "k_d": 0.005,
     "X0": 0.14, "S0": 21.0, "P0": 0.0, "t_total": 12.5,
 }
 
-# ---------------------------------------------------------------------------
+
 
 PATRON_SAMPLE = re.compile(r"^(?P<lote>[A-Za-z0-9]+)\s+S(?P<k>\d+)\s*$")
 
 
 @dataclass
 class LoteReal:
-    """Un lote con tiempos, concentraciones, máscara y peso seco."""
 
     nombre: str
-    t: np.ndarray            # (n,) horas, estrictamente crecientes
-    X: np.ndarray            # (n,) biomasa g/L
-    S: np.ndarray            # (n,) azúcar g/L (NaN si enmascarada)
-    P: np.ndarray            # (n,) etanol g/L
-    mask: np.ndarray         # (n,3) bool: variable válida
-    DW: np.ndarray           # (n,) peso seco g/L (NaN si no medido)
-    n: np.ndarray            # (n,) número de muestra 1-based
-    flag_outlier: np.ndarray  # (n,3) bool candidato no documentado
+    t: np.ndarray
+    X: np.ndarray
+    S: np.ndarray
+    P: np.ndarray
+    mask: np.ndarray
+    DW: np.ndarray
+    n: np.ndarray
+    flag_outlier: np.ndarray
 
     @property
     def y(self) -> np.ndarray:
-        """Matriz (n,3) con NaN donde la variable está enmascarada."""
         return np.column_stack([self.X, self.S, self.P])
 
     def t_shifted(self, t0: float | None = None) -> np.ndarray:
-        """Tiempo relativo a la primera muestra (protocolo de estado inicial conocido)."""
         base = float(self.t[0]) if t0 is None else float(t0)
         return self.t - base
 
     def y_masked_filled(self, fill: float = 0.0) -> np.ndarray:
-        """(n,3) con NaN sustituido por `fill` (las máscaras siguen en `mask`)."""
         y = self.y.copy()
         y[~self.mask] = fill
         return np.nan_to_num(y, nan=fill)
@@ -124,7 +101,6 @@ class LoteReal:
 
 @dataclass
 class Auditoria:
-    """Registro de qué se modificó, enmascaró o marcó durante la limpieza."""
 
     filas_crudas: dict[str, int] = field(default_factory=dict)
     filas_vacias: int = 0
@@ -150,18 +126,6 @@ class Auditoria:
 
 
 class RealDataLoader:
-    """Carga y limpia las fermentaciones de levadura de Klaverdijk (TU Delft).
-
-    Parámetros
-    ----------
-    data_raw : ruta al dataset original descomprimido. Si no existe, se cae
-        al CSV procesado.
-    processed_csv : CSV pequeño ya limpio usado como respaldo y para verificar
-        que la limpieza repetida desde los .xlsx reproduce exactamente los
-        mismos valores.
-    verificar_contra_csv : si es True y el CSV procesado existe, se comparan
-        las salidas y se afirma la igualdad (tolerancia 1e-9).
-    """
 
     def __init__(
         self,
@@ -179,13 +143,12 @@ class RealDataLoader:
         self.lotes: dict[str, LoteReal] = {}
         self._cargado = False
 
-    # -- API pública ----------------------------------------------------------
+
     @property
     def data_raw_disponible(self) -> bool:
         return (self.data_raw / RUTA_OVERVIEW).exists()
 
     def cargar(self) -> dict[str, LoteReal]:
-        """Carga, limpia y verifica todos los lotes. Devuelve {nombre: LoteReal}."""
         if self.data_raw_disponible:
             self.lotes = self._cargar_desde_xlsx()
         else:
@@ -210,7 +173,6 @@ class RealDataLoader:
         return self.lote(LOTE_FEDBATCH)
 
     def a_dataframe(self) -> pd.DataFrame:
-        """DataFrame con el esquema de data/processed/fermentaciones_limpias.csv."""
         if not self._cargado:
             self.cargar()
         filas: list[dict[str, Any]] = []
@@ -231,14 +193,12 @@ class RealDataLoader:
         return pd.DataFrame(filas)
 
     def guardar_csv_procesado(self, ruta: str | Path | None = None) -> Path:
-        """Escribe el CSV pequeño y limpio que sí se sube a git."""
         destino = Path(ruta) if ruta is not None else self.processed_csv
         destino.parent.mkdir(parents=True, exist_ok=True)
         self.a_dataframe().to_csv(destino, index=False)
         return destino
 
     def reporte_limpieza_markdown(self) -> str:
-        """Informe legible de la limpieza (results/reporte_limpieza.md)."""
         a = self.auditoria
         lineas = [
             "# Reporte de limpieza — datos reales TU Delft (Klaverdijk et al.)",
@@ -277,14 +237,14 @@ class RealDataLoader:
         )
         return p_md, p_json
 
-    # -- Carga desde .xlsx originales -----------------------------------------
+
     def _cargar_desde_xlsx(self) -> dict[str, LoteReal]:
         refs = self._leer_referencias()
         sheets = self._leer_overview()
         lotes: dict[str, LoteReal] = {}
         for nombre in LOTES_TODOS:
             hoja = sheets[MAPEO_LOTE_HOJA[nombre]]
-            ref_rows = refs[nombre]  # lista de dicts, ordenada por k
+            ref_rows = refs[nombre]
             n_refs = len(ref_rows)
             esperado = MUESTRAS_ESPERADAS[nombre]
             assert n_refs == esperado, f"{nombre}: {n_refs} refs, esperado {esperado}"
@@ -306,7 +266,7 @@ class RealDataLoader:
                 X[i] = r["biomasa"]
                 S[i] = r["glucosa_gL"]
                 P[i] = r["etanol_gL"]
-                # tiempo de la hoja (clave #=k); respaldo timestamp - inoculación
+
                 fila_hoja = hoja.get(k)
                 t_sheet = fila_hoja.get("t_h") if fila_hoja else None
                 if t_sheet is None or not np.isfinite(t_sheet):
@@ -315,7 +275,7 @@ class RealDataLoader:
                 t[i] = t_sheet
                 if fila_hoja and fila_hoja.get("DW") is not None and np.isfinite(fila_hoja["DW"]):
                     DW[i] = fila_hoja["DW"]
-                # máscara de glucosa: NaN en referencias (documentado) o no
+
                 if not np.isfinite(S[i]) or k in masked_docs:
                     mask[i, 1] = False
                     etiqueta = f"{nombre} S{k} S_gL"
@@ -323,14 +283,14 @@ class RealDataLoader:
                         self.auditoria.valores_mascarados_documentados.append(etiqueta)
                     else:
                         self.auditoria.valores_mascarados_no_documentados.append(etiqueta)
-                    # ¿la hoja cruda trae un valor falso donde la referencia enmascara?
+
                     raw = fila_hoja.get("G_mM_raw") if fila_hoja else None
                     if raw is not None and np.isfinite(raw):
                         self.auditoria.hoja_cruda_falsos.append(
                             f"{MAPEO_LOTE_HOJA[nombre]} #{k} G={raw:.3g} mM (enmascarado por referencia)"
                         )
 
-            # --- no negativos: recortar a 0 solo lo ~0 y registrar ---
+
             for arr, nom in ((X, "X"), (S, "S"), (P, "P")):
                 neg = np.isfinite(arr) & (arr < 0)
                 if np.any(neg):
@@ -340,7 +300,7 @@ class RealDataLoader:
                     else:
                         raise AssertionError(f"{nombre} {nom}: valores negativos no triviales {arr[neg]}")
 
-            # --- outliers no documentados: marcar, no eliminar ---
+
             flag = self._marcar_outliers(nombre, t, X, S, P, mask)
 
             lote = LoteReal(
@@ -353,9 +313,8 @@ class RealDataLoader:
         return lotes
 
     def _leer_referencias(self) -> dict[str, list[dict[str, float]]]:
-        """Lee las referencias (G/E mM -> g/L, biomasa g/L). Ignora filas vacías/notas."""
         salida: dict[str, list[dict[str, float]]] = {n: [] for n in LOTES_TODOS}
-        # leer cada archivo una vez y clasificar por lote del prefijo de Sample
+
         for nombre, rel in RUTAS_REFERENCIAS.items():
             ruta = self.data_raw / rel
             if not ruta.exists():
@@ -371,7 +330,7 @@ class RealDataLoader:
             i_g = header.index("Glucose [mM]")
             i_e = header.index("Ethanol [mM]")
             i_b = header.index("Biomass [g/L]")
-            # columnas extra: texto sobrante (p. ej. ': HPLC error')
+
             n_cols = max(len(header), max((len(f) for f in filas), default=0))
             for fila in filas[1:]:
                 celdas = list(fila) + [None] * (n_cols - len(fila))
@@ -389,7 +348,7 @@ class RealDataLoader:
                 if not m:
                     self.auditoria.texto_sobrante.append(sample_str.strip())
                     continue
-                # texto sobrante en columnas extra
+
                 for j, c in enumerate(celdas):
                     if j in (i_sample, i_g, i_e, i_b):
                         continue
@@ -414,7 +373,7 @@ class RealDataLoader:
                 salida.setdefault(lote, []).append({
                     "k": k, "glucosa_gL": g_gl, "etanol_gL": e_gl, "biomasa": b if b is not None else np.nan,
                 })
-        # duplicados (mismo lote + mismo k)
+
         vistos = set()
         for lote, filas in salida.items():
             for r in filas:
@@ -427,7 +386,6 @@ class RealDataLoader:
         return salida
 
     def _leer_overview(self) -> dict[str, dict[int, dict[str, Any]]]:
-        """Lee las hojas MAKLxxx: tiempo, DW, y G/E crudos (para auditoría)."""
         ruta = self.data_raw / RUTA_OVERVIEW
         wb = openpyxl.load_workbook(ruta, data_only=True)
         salida: dict[str, dict[int, dict[str, Any]]] = {}
@@ -435,7 +393,7 @@ class RealDataLoader:
             ws = wb[hoja_nombre]
             rows = list(ws.iter_rows(values_only=True))
             inoc = ws["C1"].value
-            # fila de encabezado: la que tiene '#' y 'Sample timestamp'
+
             hdr_idx = None
             for i, r in enumerate(rows):
                 if r and r[0] == "#" and any(str(c).strip() == "Sample timestamp" for c in r if c is not None):
@@ -471,20 +429,19 @@ class RealDataLoader:
     def _marcar_outliers(
         self, nombre: str, t: np.ndarray, X: np.ndarray, S: np.ndarray, P: np.ndarray, mask: np.ndarray
     ) -> np.ndarray:
-        """Reglas simples para marcar candidatos no documentados. NUNCA elimina."""
         n = len(t)
         flag = np.zeros((n, 3), dtype=bool)
         es_fedbatch = nombre == LOTE_FEDBATCH
         s_valid = S[mask[:, 1]]
         s_valid = s_valid[np.isfinite(s_valid)]
-        # (a) glucosa que sube en lote batch (excl. FB con pulsos; excl. enmascaradas)
+
         if not es_fedbatch:
             for i in range(1, n):
                 if mask[i, 1] and mask[i - 1, 1] and np.isfinite(S[i]) and np.isfinite(S[i - 1]):
-                    if S[i] > S[i - 1] + 0.5:  # subida > 0.5 g/L
+                    if S[i] > S[i - 1] + 0.5:
                         flag[i, 1] = True
                         self.auditoria.outliers_marcados.append(f"{nombre} S{i + 1} glucosa sube {S[i - 1]:.2f}->{S[i]:.2f}")
-        # (b) saltos > k*MAD en la derivada de cada variable (robusto)
+
         for arr, col, nom in ((X, 0, "X"), (S, 1, "S"), (P, 2, "P")):
             serie = arr.copy()
             serie[~mask[:, col]] = np.nan
@@ -495,7 +452,7 @@ class RealDataLoader:
             if d.size >= 4:
                 med = np.median(d)
                 mad = np.median(np.abs(d - med)) + 1e-12
-                # comparar cada salto contra la distribución robusta
+
                 for i in range(len(dt)):
                     if not (mask[i, col] and mask[i + 1, col]):
                         continue
@@ -505,8 +462,8 @@ class RealDataLoader:
                     salto = (b - a) / dt[i]
                     if abs(salto - med) > 6.0 * 1.4826 * mad + 1e-9:
                         flag[i + 1, col] = True
-        # (c) etanol que baja fuera de lo plausible; señalada aparte, no como outlier de error
-        #     (el consumo de etanol tras agotar glucosa es real; ver notas)
+
+
         self.auditoria.notas.append(
             f"{nombre}: outliers marcados por reglas simples; ninguno eliminado. "
             "Caídas de etanol tras agotamiento de glucosa se tratan como señal real, no error."
@@ -514,7 +471,6 @@ class RealDataLoader:
         return flag
 
     def _validar_biomasa_vs_dw(self, lotes: dict[str, LoteReal]) -> None:
-        """Cruza biomasa (OD660->g/L) con peso seco DW (muestras >= 7). Guarda stats en notas."""
         xs, ys = [], []
         for nombre, lote in lotes.items():
             if nombre == LOTE_FEDBATCH:
@@ -533,7 +489,6 @@ class RealDataLoader:
             )
 
     def _validar_masa(self, lotes: dict[str, LoteReal]) -> None:
-        """Balance aproximado de masa por lote (azúcar vs biomasa + etanol)."""
         for nombre, lote in lotes.items():
             mS = lote.mask[:, 1]
             if mS.sum() < 3:
@@ -545,11 +500,11 @@ class RealDataLoader:
             formado = biomasa + etanol
             if consumido > 0.5:
                 razon = formado / consumido
-                # rendimiento aparente total (biomasa+etanol)/azúcar consumido ~0.3-0.6
+
                 if not (0.05 <= razon <= 1.5):
                     self.auditoria.masa_incoherente.append(f"{nombre}: (ΔX+ΔP)/ΔS={razon:.3f}")
 
-    # -- Carga desde CSV procesado (sin data_raw) -----------------------------
+
     def _cargar_desde_csv(self) -> dict[str, LoteReal]:
         if not self.processed_csv.exists():
             raise FileNotFoundError(
@@ -583,9 +538,8 @@ class RealDataLoader:
         self.auditoria.notas.append("Cargado desde CSV procesado (data_raw/ no disponible).")
         return lotes
 
-    # -- Verificación / tests -------------------------------------------------
+
     def _comparar_con_csv(self, lotes: dict[str, LoteReal], ruta_csv: Path) -> None:
-        """Asserta que la limpieza repetida desde .xlsx reproduce el CSV entregado."""
         df = pd.read_csv(ruta_csv)
         propio = self.a_dataframe()
         assert len(df) == len(propio), f"n filas CSV {len(df)} vs {len(propio)}"
@@ -605,13 +559,12 @@ class RealDataLoader:
             assert bool((a == b).all()), "S_enmascarada difiere del CSV entregado"
 
     def _verificar_limpieza(self, lotes: dict[str, LoteReal]) -> None:
-        """Asserts automáticos de calidad (sección 3.6.9)."""
         for nombre, lote in lotes.items():
             n = len(lote.t)
             esperado = MUESTRAS_ESPERADAS[nombre]
             assert n == esperado, f"{nombre}: {n} muestras, esperado {esperado}"
             assert lote.mask.shape == (n, 3), "mask debe ser (n,3)"
-            # sin NaN en tiempo; estrictamente creciente; sin NaN en X/P
+
             assert np.all(np.isfinite(lote.t)), f"{nombre}: NaN en tiempo"
             assert np.all(np.diff(lote.t) > 0), f"{nombre}: tiempos no estrictamente crecientes"
             assert np.all(np.isfinite(lote.X)), f"{nombre}: NaN en X"
@@ -619,24 +572,24 @@ class RealDataLoader:
             assert np.all(lote.X >= 0) and np.all(lote.P >= 0), f"{nombre}: negativos en X/P"
             s_ok = lote.S[lote.mask[:, 1]]
             assert np.all(np.isfinite(s_ok)) and np.all(s_ok >= 0), f"{nombre}: S válida no finita/negativa"
-            # NaN en S solo donde mask=False
+
             assert np.all(lote.mask[np.isfinite(lote.S), 1]), f"{nombre}: NaN enmascarado con mask=True"
-            # máscaras solo donde están documentadas o justificadas
+
             docs = MUESTRAS_GLUCOSA_MASCARADA.get(nombre, set())
             for i in range(n):
                 if not lote.mask[i, 1]:
                     k = int(lote.n[i])
                     assert k in docs or not np.isfinite(lote.S[i]), f"{nombre} S{k}: máscara no justificada"
-            # rango de tiempo esperado
+
             lo, hi = RANGO_TIEMPO_ESPERADO[nombre]
             assert lo - 0.2 <= lote.t[0] and lote.t[-1] <= hi + 0.2, (
                 f"{nombre}: rango t [{lote.t[0]:.3f},{lote.t[-1]:.3f}] fuera de [{lo},{hi}]"
             )
-            # unidades: g/L de orden ~0.1-25 g/L, no mM (~120)
+
             assert lote.S[lote.mask[:, 1]].max(initial=0.0) < 60.0, f"{nombre}: S parece mM, no g/L"
 
 
-# ---------------------------------------------------------------------------
+
 
 def _to_float(v: Any) -> float | None:
     if v is None:
@@ -660,7 +613,6 @@ def _is_number(v: Any) -> bool:
 
 
 def resumen_escalas(lotes: dict[str, LoteReal], solo_train: tuple[str, ...] | None = None) -> dict[str, float]:
-    """Recalcula escalas reales. `solo_train` evita usar el lote de prueba (anti-fuga)."""
     nombres = solo_train if solo_train is not None else tuple(lotes.keys())
     x0, s0, p0, xmax, pmax, s0_list, tmax = [], [], [], [], [], [], []
     for nombre in nombres:

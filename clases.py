@@ -1,8 +1,3 @@
-"""Modelos deterministas y datos sintéticos para fermentación alcohólica batch.
-
-En las partes siguientes del proyecto se agregarán nuevas clases al final de
-este archivo; el notebook importa estas clases desde el mismo directorio.
-"""
 
 from __future__ import annotations
 
@@ -19,33 +14,14 @@ from sklearn.ensemble import RandomForestRegressor
 
 
 def resolve_device(device: str | torch.device | None = None) -> torch.device:
-    """Devuelve el dispositivo pedido o el mejor disponible.
-
-    Con ``device=None`` se usa CUDA si está disponible y, si no, CPU. Para
-    forzar un dispositivo concreto basta pasar ``device="cuda"`` o
-    ``device="cpu"``.
-    """
     if device is None:
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return torch.device(device)
 
 
 class FermentationModel:
-    """Modelo cinético de fermentación alcohólica por lotes.
-
-    Las concentraciones están en g/L y el tiempo en horas. Los parámetros son:
-    ``mu_max`` (h⁻¹), ``K_s`` (g/L), ``Y_xs`` (gX/gS), ``Y_ps`` (gP/gS),
-    ``alpha`` (gP/gX), ``beta`` (h⁻¹), ``k_d`` (h⁻¹), y las condiciones
-    iniciales ``X0``, ``S0`` y ``P0`` (g/L), más ``t_total`` (h).
-    """
 
     def __init__(self, params: Mapping[str, float] | None = None) -> None:
-        """Inicializa el modelo con parámetros nominales y unidades explícitas.
-
-        ``alpha`` tiene unidades gP/gX para que ``alpha * r_g`` resulte en
-        gP/(L·h); ``beta`` tiene unidades h⁻¹ para que su término también
-        represente una velocidad de producción volumétrica.
-        """
         self.params: dict[str, float] = {
             "mu_max": 0.1,
             "K_s": 1.0,
@@ -69,29 +45,17 @@ class FermentationModel:
         P: Any,
         params: Mapping[str, Any] | None = None,
     ) -> tuple[Any, Any, Any]:
-        """Calcula ``(dX/dt, dS/dt, dP/dt)`` sin dependencias de backend.
-
-        Las operaciones de la fórmula son aritmética elemental y funcionan con
-        escalares, arreglos NumPy y tensores PyTorch. ``P`` se recibe para
-        mantener una interfaz uniforme, aunque esta cinética no depende
-        directamente de la concentración de etanol.
-        """
         p = self.params if params is None else params
         fraccion_sustrato = S / (p["K_s"] + S)
         mu = p["mu_max"] * fraccion_sustrato
         r_g = mu * X
         dX_dt = r_g - p["k_d"] * X
         dP_dt = p["alpha"] * r_g + p["beta"] * X * fraccion_sustrato
-        # Se usa crecimiento bruto r_g: la muerte no devuelve sustrato al caldo.
+
         dS_dt = -r_g / p["Y_xs"] - dP_dt / p["Y_ps"]
         return dX_dt, dS_dt, dP_dt
 
     def rhs_scipy(self, t: float, y: np.ndarray) -> tuple[float, float, float]:
-        """Adapta ``rhs`` a ``solve_ivp`` y protege contra azúcar negativa.
-
-        El argumento ``t`` es requerido por la interfaz de SciPy, aunque el
-        sistema autónomo no depende explícitamente del tiempo.
-        """
         del t
         X, S, P = y
         S_seguro = max(float(S), 0.0)
@@ -99,11 +63,6 @@ class FermentationModel:
         return tuple(float(valor) for valor in derivadas)
 
     def simulate(self, t_eval: np.ndarray) -> np.ndarray:
-        """Resuelve el lote y devuelve concentraciones con forma ``(n, 3)``.
-
-        ``t_eval`` debe ser un vector creciente en horas que comience en cero.
-        Las columnas de salida son biomasa ``X``, azúcar ``S`` y etanol ``P``.
-        """
         tiempos = np.asarray(t_eval, dtype=float)
         if tiempos.ndim != 1 or tiempos.size == 0:
             raise ValueError("t_eval debe ser un vector no vacío de tiempos.")
@@ -127,17 +86,11 @@ class FermentationModel:
         )
         if not solucion.success:
             raise RuntimeError(f"Falló la simulación de fermentación: {solucion.message}")
-        # LSODA puede dejar residuos negativos del orden de su tolerancia al
-        # alcanzar S=0; se recortan solo las concentraciones de salida.
+
+
         return np.maximum(solucion.y.T, 0.0)
 
     def check_mass_balance(self, t: np.ndarray, y: np.ndarray) -> float:
-        """Devuelve el error relativo del balance integrado de azúcar.
-
-        Compara el azúcar consumido, ``S(0)-S(t)``, con la suma del sustrato
-        usado en crecimiento bruto y el requerido para el etanol: ``∫r_g dt /
-        Y_xs + ΔP / Y_ps``. La integral se aproxima mediante trapecios.
-        """
         tiempos = np.asarray(t, dtype=float)
         estados = np.asarray(y, dtype=float)
         if tiempos.ndim != 1 or tiempos.size < 2:
@@ -163,15 +116,12 @@ class FermentationModel:
 
 
 class SyntheticDataGenerator:
-    """Genera curvas y mediciones reproducibles para probar los métodos."""
 
     def __init__(self, model: FermentationModel, seed: int = 42) -> None:
-        """Guarda el modelo y crea un generador pseudoaleatorio reproducible."""
         self.model = model
         self.rng = np.random.default_rng(seed)
 
     def clean_curve(self, n: int = 300) -> tuple[np.ndarray, np.ndarray]:
-        """Devuelve tiempos y curva determinista en todo el lote."""
         if n < 2:
             raise ValueError("n debe ser al menos 2 para representar el lote.")
         t = np.linspace(0.0, self.model.params["t_total"], n)
@@ -183,12 +133,6 @@ class SyntheticDataGenerator:
         noise_level: float,
         t_max_train: float | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Muestrea observaciones equiespaciadas con ruido gaussiano relativo.
-
-        ``noise_level=0.05`` significa una desviación estándar igual al 5 %
-        del valor absoluto de cada concentración. El punto inicial se conserva
-        exactamente y las mediciones negativas se recortan a cero.
-        """
         if n_points < 2:
             raise ValueError("n_points debe ser al menos 2 para incluir t=0 y el final.")
         if noise_level < 0.0:
@@ -210,19 +154,12 @@ class SyntheticDataGenerator:
         return t, y
 
 
-# ---------------------------------------------------------------------------
-# Parte 2: normalización, redes neuronales, ajuste mecanicista y evaluación
-# ---------------------------------------------------------------------------
+
+
+
 
 
 class Normalizer:
-    """Normaliza tiempo y concentraciones para entrenar los modelos.
-
-    El tiempo se divide por ``T_max = t_total``. Cada concentración se divide
-    por una escala positiva: para ``X`` y ``P`` se usa el máximo observado (con
-    un mínimo de seguridad) y para ``S`` se usa ``S0``. No se resta un mínimo,
-    de modo que la transformación inversa es una simple multiplicación.
-    """
 
     def __init__(
         self,
@@ -230,7 +167,6 @@ class Normalizer:
         y_obs: np.ndarray | None = None,
         min_scale: float = 1.0,
     ) -> None:
-        """Calcula las escalas a partir de las observaciones o de la curva limpia."""
         self.model = model
         self.t_max = float(model.params["t_total"])
         self.min_scale = float(min_scale)
@@ -246,29 +182,19 @@ class Normalizer:
         self.scales = np.array([self.x_scale, self.s_scale, self.p_scale])
 
     def transform_t(self, t: np.ndarray) -> np.ndarray:
-        """Devuelve el tiempo normalizado ``t / T_max``."""
         return np.asarray(t, dtype=float) / self.t_max
 
     def transform_y(self, y: np.ndarray) -> np.ndarray:
-        """Divide cada columna de concentraciones por su escala."""
         return np.asarray(y, dtype=float) / self.scales
 
     def inverse_y(self, y_norm: np.ndarray) -> np.ndarray:
-        """Recupera concentraciones en g/L multiplicando por las escalas."""
         return np.asarray(y_norm, dtype=float) * self.scales
 
     def derivative_factor(self) -> np.ndarray:
-        """Devuelve ``escala / T_max`` por variable para la regla de la cadena."""
         return self.scales / self.t_max
 
 
 class FermentationNet(torch.nn.Module):
-    """MLP que mapea tiempo normalizado a las tres concentraciones.
-
-    Los pesos se inicializan con Xavier. Si ``positive=True``, la salida pasa
-    por Softplus y queda estrictamente positiva; si es ``False``, la salida es
-    lineal y puede tomar valores negativos, como en un MLP estándar.
-    """
 
     def __init__(
         self,
@@ -276,7 +202,6 @@ class FermentationNet(torch.nn.Module):
         width: int = 64,
         positive: bool = True,
     ) -> None:
-        """Construye el MLP con ``hidden_layers`` capas ocultas de ancho ``width``."""
         super().__init__()
         if hidden_layers < 1:
             raise ValueError("hidden_layers debe ser al menos 1.")
@@ -295,14 +220,12 @@ class FermentationNet(torch.nn.Module):
         self._init_weights()
 
     def _init_weights(self) -> None:
-        """Aplica inicialización Xavier a las capas lineales y sesgos en cero."""
         for modulo in self.backbone:
             if isinstance(modulo, torch.nn.Linear):
                 torch.nn.init.xavier_uniform_(modulo.weight)
                 torch.nn.init.zeros_(modulo.bias)
 
     def forward(self, t: torch.Tensor) -> torch.Tensor:
-        """Devuelve concentraciones normalizadas con forma ``(n, 3)``."""
         salida = self.backbone(t)
         if self.positive:
             return torch.nn.functional.softplus(salida)
@@ -310,14 +233,6 @@ class FermentationNet(torch.nn.Module):
 
 
 class NeuralTrainer:
-    """Entrena un MLP o una PINN con pérdida de datos, CI y física.
-
-    La pérdida total es ``L_datos + L_CI + lam * L_fisica`` en escala
-    normalizada. La parte física se calcula con ``FermentationModel.rhs`` y
-    derivadas automáticas de PyTorch. Si ``learn_params`` no es ``None``, las
-    constantes indicadas se estiman en escala logarítmica para mantenerlas
-    positivas.
-    """
 
     _PARAMETROS_APRENDIBLES = ("mu_max", "K_s", "Y_xs", "Y_ps", "alpha", "beta")
 
@@ -345,18 +260,6 @@ class NeuralTrainer:
         device: str | torch.device | None = None,
         positive_output: bool | None = None,
     ) -> None:
-        """Configura el entrenamiento sin ejecutarlo todavía.
-
-        Si se entrega ``validation_data=(t_val, y_val)``, se evalúa la pérdida
-        de validación cada ``val_every`` épocas, se guarda el mejor estado y se
-        aplica parada temprana tras ``patience`` épocas sin mejora. Esa
-        validación es la que decide las épocas efectivas; nunca se usa la
-        prueba para seleccionar hiperparámetros.
-
-        ``device=None`` usa CUDA si está disponible y CPU en caso contrario.
-        La red se crea en CPU y luego se mueve, de modo que la inicialización
-        aleatoria sigue dependiendo solo de ``seed`` y no del dispositivo.
-        """
         self.device = resolve_device(device)
         self.model = model
         self.normalizer = normalizer
@@ -403,7 +306,7 @@ class NeuralTrainer:
         self.scales = torch.tensor(
             self.normalizer.scales, dtype=self.dtype, device=self.device
         )
-        # Factores T_max / escala para pasar de derivadas físicas a normalizadas.
+
         self.inv_factors = torch.tensor(
             self.normalizer.t_max / self.normalizer.scales,
             dtype=self.dtype,
@@ -417,7 +320,6 @@ class NeuralTrainer:
         self.fitted = False
 
     def _reset_network(self) -> None:
-        """Reinicia red y parámetros para que ``fit`` sea reproducible."""
         torch.manual_seed(self.seed)
         self.net = FermentationNet(
             hidden_layers=self.hidden_layers,
@@ -445,14 +347,6 @@ class NeuralTrainer:
         self._initialize_output_bias()
 
     def _initialize_output_bias(self) -> None:
-        """Ajusta el sesgo final para partir cerca de las condiciones iniciales.
-
-        En la PINN, Softplus no puede representar exactamente cero. Sin este
-        ajuste, la salida inicial de P sería ``softplus(0)`` y la pérdida de CI
-        quedaría atrapada en un valor alto. Por eso el sesgo se fija con la
-        inversa de Softplus del valor inicial normalizado (mínimo ``1e-3``).
-        En el MLP lineal se usa directamente el valor inicial normalizado.
-        """
         inicial = np.array([[
             self.model.params["X0"],
             self.model.params["S0"],
@@ -471,15 +365,13 @@ class NeuralTrainer:
             )
 
     def _current_params(self) -> dict[str, Any]:
-        """Construye el diccionario de constantes, incluidas las aprendidas."""
         params: dict[str, Any] = dict(self.model.params)
         for nombre, parametro in self.log_params.items():
-            # El recorte evita desbordamientos si la optimización se sale de rango.
+
             params[nombre] = torch.exp(torch.clamp(parametro, -10.0, 10.0))
         return params
 
     def _physics_loss(self) -> torch.Tensor:
-        """MSE del residuo físico en puntos de colocación equiespaciados."""
         y_norm = self.net(self.t_col)
         derivadas = []
         for columna in range(3):
@@ -508,11 +400,10 @@ class NeuralTrainer:
         self,
         lam_efectiva: float,
     ) -> tuple[torch.Tensor, tuple[float, float, float, float]]:
-        """Calcula la pérdida total y devuelve sus cuatro componentes."""
         prediccion = self.net(self.t_data)
         if self._masked:
-            # Pérdida de datos con máscara (n,3): ignora variables ausentes,
-            # no elimina la fila. NaN ya sustituido por 0 donde mask=0.
+
+
             error2 = self._mask_data * (prediccion - self.y_data) ** 2
             perdida_datos = torch.sum(error2) / torch.sum(self._mask_data).clamp(min=1e-12)
         else:
@@ -535,7 +426,6 @@ class NeuralTrainer:
         return total, partes
 
     def _record(self, partes: tuple[float, float, float, float]) -> None:
-        """Añade una época al historial de pérdidas y constantes."""
         total, datos, ci, fisica = partes
         self.history["loss"].append(total)
         self.history["datos"].append(datos)
@@ -546,7 +436,6 @@ class NeuralTrainer:
             self.history[nombre].append(float(valor))
 
     def _validation_loss(self) -> float:
-        """MSE de validación en escala normalizada (solo datos)."""
         if self.t_val is None or self.y_val is None:
             return float("nan")
         self.net.eval()
@@ -562,7 +451,6 @@ class NeuralTrainer:
         return float(perdida.detach())
 
     def _save_best(self, epoca: int, valor: float) -> None:
-        """Guarda una copia del mejor estado observado en validación."""
         self.best_val = float(valor)
         self.best_epoch = int(epoca)
         self._best_state = copy.deepcopy(self.net.state_dict())
@@ -572,7 +460,6 @@ class NeuralTrainer:
         }
 
     def _restore_best(self) -> None:
-        """Restaura la red y las constantes del mejor estado de validación."""
         if self._best_state is None:
             return
         self.net.load_state_dict(self._best_state)
@@ -582,7 +469,6 @@ class NeuralTrainer:
                     parametro.copy_(self._best_log[nombre])
 
     def _polish(self) -> None:
-        """Afinado final con L-BFGS sobre la misma pérdida total."""
         parametros = list(self.net.parameters()) + list(self.log_params.values())
         optimizador = torch.optim.LBFGS(
             parametros,
@@ -613,23 +499,6 @@ class NeuralTrainer:
         batch: np.ndarray | None = None,
         ic: np.ndarray | None = None,
     ) -> NeuralTrainer:
-        """Entrena la red con las mediciones y devuelve ``self``.
-
-        Parámetros adicionales (opcionales; sin ellos el comportamiento es
-        idéntico a la versión mono-lote original):
-
-        - ``mask``: array booleano (n,3); False marca una variable ausente en
-          una muestra. Esas entradas se ignoran en la pérdida de datos y en la
-          de validación; no se eliminan filas. ``NaN`` en ``y_obs`` se trata
-          automáticamente como enmascarado.
-        - ``batch``: array (n,) con el id de lote por muestra. Si hay varios
-          lotes, la física se evalúa por lote en su propio intervalo temporal,
-          la pérdida de datos se agrupa enmascarada, y la condición inicial
-          (CI) se impone por lote. El tiempo debe venir ya relativo por lote
-          (p. ej. ``t - t_primera_muestra``).
-        - ``ic``: array (n_lotes,3) con la condición inicial (X0,S0,P0) por
-          lote. ``None`` usa los parámetros del ``FermentationModel``.
-        """
         tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
         observaciones = np.asarray(y_obs, dtype=float)
         if observaciones.shape != (tiempos.size, 3):
@@ -638,7 +507,7 @@ class NeuralTrainer:
             raise ValueError("Se requieren al menos dos mediciones.")
 
         n = tiempos.size
-        # --- máscara (n,3): NaN en y_obs se trata como variable ausente ---
+
         mascara = np.ones((n, 3), dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
         if mascara.shape != (n, 3):
             raise ValueError("mask debe tener forma (len(t_obs), 3).")
@@ -646,14 +515,14 @@ class NeuralTrainer:
         obs_limpia = np.where(mascara, observaciones, 0.0)
         self._masked = bool((~mascara).any())
 
-        # --- lotes: por defecto un solo lote ---
+
         if batch is None:
             lotes = np.zeros(n, dtype=int)
         else:
             lotes = np.asarray(batch).reshape(-1)
             if lotes.shape[0] != n:
                 raise ValueError("batch debe tener len(t_obs).")
-            # reindexar a 0..k-1 preservando orden de aparición
+
             _, lotes = np.unique(lotes, return_inverse=True)
         n_lotes = int(lotes.max()) + 1
 
@@ -689,8 +558,8 @@ class NeuralTrainer:
         )
         self._mask_data = torch.tensor(mascara.astype(float), dtype=self.dtype, device=self.device)
 
-        # --- condición inicial por lote, en su tiempo mínimo normalizado ---
-        # Mono-lote: CI en t=0 con los parámetros del modelo (comportamiento original).
+
+
         t_norm = self.normalizer.transform_t(tiempos)
         ci_t_list, ci_y_list = [], []
         for b in range(n_lotes):
@@ -704,7 +573,7 @@ class NeuralTrainer:
         self.t_ci = torch.tensor(ci_t_list, dtype=self.dtype, device=self.device)
         self.y_ci = torch.tensor(np.array(ci_y_list), dtype=self.dtype, device=self.device)
 
-        # --- puntos de colocación para la física ---
+
         if n_lotes == 1:
             t_col_list = [torch.linspace(0.0, 1.0, self.n_collocation, dtype=self.dtype, device=self.device)]
         else:
@@ -790,9 +659,9 @@ class NeuralTrainer:
             if parar:
                 break
 
-        # El afinado L-BFGS parte del mejor estado de validación y solo se
-        # conserva si mejora la pérdida de validación; así la elección de
-        # épocas efectivas sigue siendo válida.
+
+
+
         if self.t_val is not None and self._best_state is not None:
             self._restore_best()
 
@@ -816,7 +685,6 @@ class NeuralTrainer:
 
     @torch.no_grad()
     def predict(self, t: np.ndarray) -> np.ndarray:
-        """Predice concentraciones en g/L con la red ya entrenada."""
         if not self.fitted:
             raise RuntimeError("El modelo debe entrenarse con fit() antes de predecir.")
         tiempos = np.asarray(t, dtype=float).reshape(-1)
@@ -831,7 +699,6 @@ class NeuralTrainer:
 
     @property
     def estimated_params(self) -> dict[str, float]:
-        """Constantes aprendidas, devueltas a su escala lineal."""
         return {
             nombre: float(
                 torch.exp(torch.clamp(parametro, -10.0, 10.0)).detach()
@@ -840,17 +707,6 @@ class NeuralTrainer:
         }
 
     def physics_violation(self, n: int = 500, params: Mapping[str, Any] | None = None) -> float:
-        """Residuo físico medio absoluto en g/(L·h) sobre todo el lote.
-
-        Se usan las constantes verdaderas del ``FermentationModel`` para que la
-        métrica sea comparable entre modelos, incluso en la PINN inversa. El
-        valor es la media temporal de la suma de los tres residuos absolutos.
-
-        Con ``params`` se pasa un diccionario alternativo (p. ej. constantes
-        **estimadas**); sin él se usan ``self.model.params`` (comportamiento
-        original). En datos reales se recomienda pasar los parámetros
-        estimados (ver Parte 3).
-        """
         if n < 2:
             raise ValueError("n debe ser al menos 2.")
         if not self.fitted:
@@ -878,7 +734,7 @@ class NeuralTrainer:
             derivadas.append(gradiente)
         dy_dt = torch.cat(derivadas, dim=1)
 
-        # Igual que rhs_scipy: se evita un S negativo que rompa Monod.
+
         s_seguro = torch.clamp(y[:, 1], min=0.0)
         f_x, f_s, f_p = self.model.rhs(
             y[:, 0],
@@ -892,13 +748,6 @@ class NeuralTrainer:
 
 
 class MechanisticFitter:
-    """Ajusta las EDO del modelo a las mediciones con mínimos cuadrados.
-
-    Se estiman ``mu_max``, ``K_s``, ``Y_xs``, ``Y_ps``, ``alpha`` y ``beta`` en
-    escala logarítmica. ``k_d`` queda fijo porque con pocas mediciones su efecto
-    es difícil de separar del crecimiento. El inicio está deliberadamente
-    desviado de los valores verdaderos para no facilitar el ajuste.
-    """
 
     PARAM_NAMES = ("mu_max", "K_s", "Y_xs", "Y_ps", "alpha", "beta")
     PERTURBACIONES = {
@@ -924,7 +773,6 @@ class MechanisticFitter:
         normalizer: Normalizer | None = None,
         max_nfev: int = 200,
     ) -> None:
-        """Guarda el modelo, las escalas y el inicio perturbado."""
         self.model = model
         self.normalizer = normalizer or Normalizer(model)
         self.max_nfev = int(max_nfev)
@@ -945,19 +793,6 @@ class MechanisticFitter:
         batch: np.ndarray | None = None,
         ic: np.ndarray | None = None,
     ) -> MechanisticFitter:
-        """Ajusta las constantes y devuelve ``self``.
-
-        Opciones adicionales (sin ellas el comportamiento es idéntico al
-        original, un solo lote sin máscara):
-
-        - ``mask``: (n,3) booleana; entradas False (o NaN) se ignoran en los
-          residuales **por variable**; no se eliminan filas.
-        - ``batch``: (n,) id de lote; cada lote se simula por separado y los
-          residuales enmascarados se agrupan. El tiempo debe venir relativo
-          por lote (``t - t_primera``).
-        - ``ic``: (n_lotes,3) condición inicial por lote; ``None`` usa los
-          parámetros X0/S0/P0 del modelo.
-        """
         tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
         observaciones = np.asarray(y_obs, dtype=float)
         if observaciones.shape != (tiempos.size, 3):
@@ -991,7 +826,7 @@ class MechanisticFitter:
             if ic_arr.shape != (n_lotes, 3):
                 raise ValueError(f"ic debe tener forma ({n_lotes},3).")
 
-        # grupos: (t_rel, obs, mascara, ic) por lote
+
         grupos = []
         for b in range(n_lotes):
             idx = np.flatnonzero(lotes == b)
@@ -1001,7 +836,7 @@ class MechanisticFitter:
             tb_rel = tb - tb[0]
             grupos.append((tb_rel, obs[idx][orden], mascara[idx][orden], ic_arr[b]))
 
-        # número de residuales (constante entre evaluaciones)
+
         n_valid = int(mascara.sum())
 
         nombres = self.PARAM_NAMES
@@ -1048,12 +883,6 @@ class MechanisticFitter:
         return self
 
     def predict(self, t: np.ndarray) -> np.ndarray:
-        """Predice en tiempos no negativos arbitrarios.
-
-        ``simulate`` exige empezar en cero, pero las particiones de validación
-        y prueba no contienen necesariamente ``t=0``. Por eso se simula sobre
-        la unión ordenada ``{0} ∪ tiempos`` y se devuelven solo los solicitados.
-        """
         if self._estimated_model is None:
             raise RuntimeError("El modelo debe ajustarse con fit() antes de predecir.")
         tiempos = np.asarray(t, dtype=float).reshape(-1)
@@ -1073,13 +902,6 @@ class MechanisticFitter:
 
 
 class TreeBaseline:
-    """Random Forest multisalida con el tiempo como única característica.
-
-    Un árbol no extrapola: fuera del rango de entrenamiento repite el valor
-    del borde. Aquí se recorta el tiempo a ``[t_min, t_max]`` para hacer
-    explícito ese comportamiento, que será relevante en el experimento de
-    extrapolación de la Parte 3.
-    """
 
     def __init__(
         self,
@@ -1087,7 +909,6 @@ class TreeBaseline:
         random_state: int = 42,
         max_depth: int | None = None,
     ) -> None:
-        """Configura el bosque con un número fijo de árboles, semilla y profundidad."""
         self.n_estimators = int(n_estimators)
         self.random_state = int(random_state)
         self.max_depth = max_depth
@@ -1108,13 +929,6 @@ class TreeBaseline:
         y_obs: np.ndarray,
         mask: np.ndarray | None = None,
     ) -> TreeBaseline:
-        """Entrena el bosque para las tres concentraciones.
-
-        Con ``mask`` (n,3) o NaN en ``y_obs``, se **ajusta por variable**: un
-        bosque por salida entrenado solo con las muestras donde esa variable
-        es válida; no se eliminan filas. Sin enmascarado se usa un único
-        bosque multisalida (comportamiento original).
-        """
         tiempos = np.asarray(t_obs, dtype=float).reshape(-1)
         observaciones = np.asarray(y_obs, dtype=float)
         if observaciones.shape != (tiempos.size, 3):
@@ -1149,7 +963,6 @@ class TreeBaseline:
         return self
 
     def predict(self, t: np.ndarray) -> np.ndarray:
-        """Predice dentro del rango y repite el borde fuera de él."""
         if self.t_min is None or self.t_max is None:
             raise RuntimeError("El modelo debe entrenarse con fit() antes de predecir.")
         tiempos = np.asarray(t, dtype=float).reshape(-1)
@@ -1167,25 +980,21 @@ class TreeBaseline:
 
 
 class Evaluator:
-    """Métricas comunes para comparar modelos sobre una malla densa."""
 
     @staticmethod
     def rmse(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
-        """RMSE por variable (X, S, P) en g/L."""
         verdad = np.asarray(y_true, dtype=float)
         pred = np.asarray(y_pred, dtype=float)
         return np.sqrt(np.mean((pred - verdad) ** 2, axis=0))
 
     @staticmethod
     def mae(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
-        """MAE por variable (X, S, P) en g/L."""
         verdad = np.asarray(y_true, dtype=float)
         pred = np.asarray(y_pred, dtype=float)
         return np.mean(np.abs(pred - verdad), axis=0)
 
     @staticmethod
     def negativity(y_pred: np.ndarray) -> tuple[np.ndarray, float]:
-        """Devuelve el mínimo por variable y el porcentaje global de negativos."""
         pred = np.asarray(y_pred, dtype=float)
         minimos = np.min(pred, axis=0)
         porcentaje = float(100.0 * np.mean(pred < 0.0))
@@ -1197,7 +1006,6 @@ class Evaluator:
         t_eval: np.ndarray,
         y_true: np.ndarray,
     ) -> dict[str, float]:
-        """Calcula todas las métricas de un modelo ya entrenado."""
         pred = np.asarray(modelo.predict(np.asarray(t_eval, dtype=float)), dtype=float)
         verdad = np.asarray(y_true, dtype=float)
         if pred.shape != verdad.shape:
@@ -1229,7 +1037,6 @@ class Evaluator:
         t_eval: np.ndarray,
         y_true: np.ndarray,
     ) -> pd.DataFrame:
-        """Construye una tabla con una fila por modelo y todas las métricas."""
         filas = [Evaluator.metrics(modelo, t_eval, y_true) for modelo in models.values()]
         return pd.DataFrame(
             filas,
@@ -1238,23 +1045,10 @@ class Evaluator:
 
 
 class MeasurementSplit:
-    """Partición reproducible de mediciones en entrenamiento, validación y prueba.
-
-    El patrón ``train, val, train, test`` se repite sobre los tiempos ordenados.
-    Así los tres conjuntos cubren todo el intervalo y la comparación de la
-    Parte 2 no se convierte sin querer en un experimento de extrapolación (que
-    se reserva para la Parte 3). El primer tiempo (``t=0``) siempre queda en
-    entrenamiento.
-
-    Para datos reales de varios lotes, esta clase debe aplicarse **por lote** o
-    sustituirse por una validación dejando un lote completo fuera; nunca se
-    deben mezclar mediciones del mismo lote entre entrenamiento y prueba.
-    """
 
     PATRON = ("train", "val", "train", "test")
 
     def __init__(self, t: np.ndarray, y: np.ndarray) -> None:
-        """Divide las mediciones y guarda los tres subconjuntos."""
         tiempos = np.asarray(t, dtype=float).reshape(-1)
         observaciones = np.asarray(y, dtype=float)
         if observaciones.shape != (tiempos.size, 3):
@@ -1289,7 +1083,6 @@ class MeasurementSplit:
         self.y_test = y_ordenado[mascara_test]
 
     def as_dict(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-        """Devuelve los tres pares ``(t, y)`` listos para entrenar o evaluar."""
         return {
             "train": (self.t_train, self.y_train),
             "val": (self.t_val, self.y_val),
@@ -1297,7 +1090,6 @@ class MeasurementSplit:
         }
 
     def summary(self) -> pd.DataFrame:
-        """Tabla con el tamaño y el rango temporal de cada subconjunto."""
         filas = []
         for nombre in ("train", "val", "test"):
             tiempos = getattr(self, f"t_{nombre}")
@@ -1313,11 +1105,9 @@ class MeasurementSplit:
 
 
 class ErrorAnalyzer:
-    """Utilidades para localizar en el tiempo los errores de un modelo."""
 
     @staticmethod
     def errors(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
-        """Error absoluto por variable con forma ``(n, 3)``."""
         verdad = np.asarray(y_true, dtype=float)
         pred = np.asarray(y_pred, dtype=float)
         if verdad.shape != pred.shape:
@@ -1331,7 +1121,6 @@ class ErrorAnalyzer:
         model: FermentationModel | None = None,
         frac: float = 0.01,
     ) -> float:
-        """Primer tiempo en que el azúcar cae por debajo de ``frac * S0``."""
         tiempos = np.asarray(t, dtype=float).reshape(-1)
         verdad = np.asarray(y_true, dtype=float)
         if verdad.shape != (tiempos.size, 3):
@@ -1352,12 +1141,6 @@ class ErrorAnalyzer:
         model: FermentationModel | None = None,
         frac: float = 0.01,
     ) -> pd.DataFrame:
-        """Resume el error máximo y su comportamiento antes/después del agotamiento.
-
-        Las columnas permiten identificar ejemplos concretos: en qué instante se
-        concentra el error, si el modelo sobreestima o subestima y cuánto cambia
-        el MAE antes y después de que se agote el azúcar.
-        """
         tiempos = np.asarray(t, dtype=float).reshape(-1)
         errores = ErrorAnalyzer.errors(y_true, y_pred)
         verdad = np.asarray(y_true, dtype=float)

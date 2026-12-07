@@ -1,4 +1,3 @@
-"""Tests de limpieza de datos reales (datos_reales.py): reproducir CSV, máscaras, unidades, conteos."""
 from pathlib import Path
 
 import numpy as np
@@ -34,11 +33,11 @@ def test_tiempos_crecientes_sin_nan():
 
 def test_mascara_solo_documentada():
     loader = RealDataLoader(verificar_contra_csv=False); lotes = loader.cargar()
-    # B2 glucosa NaN en 1,3,6,8,9
+
     b2 = lotes["B2"]
     masked = {int(b2.n[i]) for i in range(len(b2.t)) if not b2.mask[i, 1]}
     assert masked == MUESTRAS_GLUCOSA_MASCARADA["B2"]
-    # NaN en S solo donde mask=False
+
     for lote in lotes.values():
         assert np.all(lote.mask[np.isfinite(lote.S), 1])
 
@@ -53,7 +52,7 @@ def test_no_negativos():
 def test_unidades_gL():
     loader = RealDataLoader(verificar_contra_csv=False); lotes = loader.cargar()
     b1 = lotes["B1"]
-    assert b1.S[b1.mask[:, 1]].max() < 60  # g/L no mM
+    assert b1.S[b1.mask[:, 1]].max() < 60
     assert abs(120.78 * GLUCOSA_MM_A_GL - 21.76) < 1e-2
     assert abs(5.21 * ETANOL_MM_A_GL - 0.240025) < 1e-3
 

@@ -1,8 +1,3 @@
-"""Genera tablas markdown para el README leyendo `results/*` (sin cifras tipeadas a mano).
-
-Escribe `results/readme_tablas.md`. Verifica que cada imagen referenciada en
-README exista (`scripts/verificar_imagenes.py` aparte).
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,7 +16,7 @@ def _tabla_md(df: pd.DataFrame, floatfmt: int = 4) -> str:
 
 
 def main() -> None:
-    out = ["<!-- Tablas autogeneradas desde results/* por scripts/generar_readme_tablas.py; no editar a mano. -->", ""]
+    out = []
 
     resumen = RESULTS / "resumen.csv"
     if resumen.exists():

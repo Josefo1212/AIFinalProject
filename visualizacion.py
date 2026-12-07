@@ -1,12 +1,3 @@
-"""Funciones de graficado reutilizables con estilo consistente (español, dpi=150).
-
-Paleta fija por método (daltonismo-friendly, inspirada en Okabe–Ito):
-- Mecanicista: gris
-- Random Forest: verde
-- MLP: naranja
-- PINN: azul
-- PINN inversa: morado
-"""
 
 from __future__ import annotations
 
@@ -18,13 +9,13 @@ import numpy as np
 
 FIGURAS = Path("figuras")
 
-# --- estilo ------------------------------------------------------------------
+
 COLORES: dict[str, str] = {
-    "Mecanicista": "#4d4d4d",       # gris
-    "Random Forest": "#009e73",     # verde
-    "MLP": "#e69f00",               # naranja
-    "PINN": "#0072b2",              # azul
-    "PINN inversa": "#cc79a7",      # morado
+    "Mecanicista": "#4d4d4d",
+    "Random Forest": "#009e73",
+    "MLP": "#e69f00",
+    "PINN": "#0072b2",
+    "PINN inversa": "#cc79a7",
 }
 ESTILOS: dict[str, str] = {
     "Mecanicista": "--",
@@ -33,7 +24,7 @@ ESTILOS: dict[str, str] = {
     "PINN": "-",
     "PINN inversa": "-",
 }
-# paleta adicional daltonismo-friendly para lotes/variables
+
 COLORES_LOTE: dict[str, str] = {
     "B1": "#0072b2", "B2": "#e69f00", "B3": "#009e73", "B4": "#cc79a7", "FB": "#d55e00",
 }
@@ -51,7 +42,6 @@ ESTILO = "seaborn-v0_8-whitegrid"
 
 
 def configurar_estilo() -> None:
-    """Aplica estilo global consistente."""
     plt.style.use(ESTILO)
     plt.rcParams.update({
         "figure.dpi": 100,
@@ -64,7 +54,6 @@ def configurar_estilo() -> None:
 
 
 def guardar_figura(fig: plt.Figure, nombre: str, carpeta: str | Path | None = None) -> Path:
-    """Guarda PNG con prefijo numérico en `figuras/` y dpi=150."""
     carpeta = Path(carpeta) if carpeta is not None else FIGURAS
     carpeta.mkdir(parents=True, exist_ok=True)
     ruta = carpeta / f"{nombre}.png"
@@ -72,7 +61,7 @@ def guardar_figura(fig: plt.Figure, nombre: str, carpeta: str | Path | None = No
     return ruta
 
 
-# --- gráficos ----------------------------------------------------------------
+
 def graficar_curva_y_mediciones(
     t_dense: np.ndarray,
     y_true: np.ndarray,
@@ -81,7 +70,6 @@ def graficar_curva_y_mediciones(
     titulo: str = "",
     nombre_archivo: str | None = None,
 ) -> plt.Figure:
-    """3 paneles (X,S,P): curva de referencia + mediciones."""
     fig, axes = plt.subplots(1, 3, figsize=(15, 4), sharex=True)
     for ax, (col, nombre, unidad, _) in zip(axes, SERIES):
         ax.plot(t_dense, y_true[:, col], color="black", lw=2, label="Curva exacta")
@@ -105,7 +93,6 @@ def graficar_predicciones(
     nombre_archivo: str | None = None,
     referencia_label: str = "Referencia",
 ) -> plt.Figure:
-    """3 paneles con referencia + curva predicha por método."""
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.4))
     for ax, (col, nombre, unidad, _) in zip(axes, SERIES):
         ax.plot(t_dense, y_true[:, col], color="black", lw=2.5, label=referencia_label)
@@ -138,7 +125,6 @@ def graficar_predicciones_lote(
     titulo: str = "",
     nombre_archivo: str | None = None,
 ) -> plt.Figure:
-    """Rejilla 3 paneles (X,S,P) de un lote: puntos train/val/test + curvas por método."""
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.4))
     for ax, (col, nombre, unidad, _) in zip(axes, SERIES):
         if y_true is not None:
@@ -172,7 +158,6 @@ def _scatter_masked(ax, t, y, col, mask, label, color, marker) -> None:
 
 def graficar_curvas_entrenamiento(history: dict[str, list[float]], best_epoch: int | None,
                                   titulo: str = "", nombre_archivo: str | None = None) -> plt.Figure:
-    """Componentes de la pérdida + validación, mejor época marcada."""
     epocas = np.arange(1, len(history["loss"]) + 1)
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.2))
     axes[0].semilogy(epocas, np.maximum(history["datos"], 1e-20), label="Datos")
@@ -200,7 +185,6 @@ def graficar_rmse_vs_x(df, x_col: str, valor_col: str, std_col: str | None = Non
                        xlabel: str = "", ylabel: str = "RMSE medio (g/L)",
                        titulo: str = "", nombre_archivo: str | None = None,
                        xscale: str | None = None) -> plt.Figure:
-    """RMSE vs nº puntos / ruido / λ, una línea por método con bandas de error."""
     fig, ax = plt.subplots(figsize=(8, 4.8))
     for metodo, sub in df.groupby("Método"):
         sub = sub.sort_values(x_col)
@@ -223,7 +207,6 @@ def graficar_rmse_vs_x(df, x_col: str, valor_col: str, std_col: str | None = Non
 
 def graficar_barras_rmse(df, cat_col: str, valor_col: str = "RMSE medio", std_col: str | None = "RMSE std",
                          titulo: str = "", nombre_archivo: str | None = None) -> plt.Figure:
-    """Barras/boxplots de RMSE por método (y por categoría)."""
     metodos = sorted(df["Método"].unique())
     cats = list(dict.fromkeys(df[cat_col]))
     fig, ax = plt.subplots(figsize=(max(8, 1.6 * len(cats) * len(metodos) / 2 + 4), 4.8))
@@ -249,7 +232,6 @@ def graficar_barras_rmse(df, cat_col: str, valor_col: str = "RMSE medio", std_co
 def graficar_error_temporal(t, errores: np.ndarray, t_agotamiento: float | None,
                             titulo: str = "", nombre_archivo: str | None = None,
                             semilog: bool = True) -> plt.Figure:
-    """Error absoluto vs tiempo por variable, marcando el agotamiento de glucosa."""
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.2))
     for ax, (col, nombre, unidad, clave) in zip(axes, SERIES):
         e = np.maximum(errores[:, col], 1e-14)
@@ -270,7 +252,6 @@ def graficar_error_temporal(t, errores: np.ndarray, t_agotamiento: float | None,
 
 def graficar_residuos_fisicos(t, residuos: dict[str, np.ndarray], nombre_archivo: str | None = None,
                               titulo: str = "Residuos físicos en el tiempo") -> plt.Figure:
-    """|dX/dt - f_X| etc. para MLP vs PINN: muestra si la red 'obedece' las EDO."""
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.2))
     nombres = ["X", "S", "P"]
     for ax, col, nom in zip(axes, range(3), nombres):
@@ -289,7 +270,6 @@ def graficar_parametros_inversos(history: dict[str, list[float]], nombres_param:
                                  referencia: dict[str, float] | None = None, inicial: dict[str, float] | None = None,
                                  titulo: str = "", nombre_archivo: str | None = None,
                                  referencia_label: str = "Referencia") -> plt.Figure:
-    """Evolución de los parámetros de la PINN inversa (escala log) + referencia/inicial."""
     nombres_param = list(nombres_param)
     fig, axes = plt.subplots(2, 3, figsize=(13, 6))
     for ax, nombre in zip(axes.flat, nombres_param):
@@ -310,7 +290,6 @@ def graficar_parametros_inversos(history: dict[str, list[float]], nombres_param:
 
 def graficar_matriz_correlacion(matriz: np.ndarray, etiquetas: list[str], nombre_archivo: str | None = None,
                                 titulo: str = "Correlación entre parámetros estimados") -> plt.Figure:
-    """Mapa de calor de correlación (identificabilidad)."""
     fig, ax = plt.subplots(figsize=(6.5, 5.5))
     im = ax.imshow(matriz, vmin=-1, vmax=1, cmap="RdBu_r")
     ax.set_xticks(range(len(etiquetas))); ax.set_yticks(range(len(etiquetas)))
@@ -326,11 +305,10 @@ def graficar_matriz_correlacion(matriz: np.ndarray, etiquetas: list[str], nombre
 
 def graficar_lote_real(lote, titulo: str | None = None, nombre_archivo: str | None = None,
                        marcar_agotamiento: bool = True) -> plt.Figure:
-    """3 variables por lote real, con puntos enmascarados en rojo y fase de agotamiento."""
     t = lote.t
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.2))
     datos = [(lote.X, "X", "gX/L", 0, "Biomasa X"), (lote.S, "S", "gS/L", 1, "Azúcar S"), (lote.P, "P", "gP/L", 2, "Etanol P")]
-    s_min = 1.0  # umbral de agotamiento ~1% de S0
+    s_min = 1.0
     t_ag = None
     mS = lote.mask[:, 1]; s_valid = lote.S[mS]; t_valid = t[mS]
     idx = np.flatnonzero(s_valid <= s_min)
@@ -341,7 +319,7 @@ def graficar_lote_real(lote, titulo: str | None = None, nombre_archivo: str | No
         m = lote.mask[:, col]
         ax.plot(t[m], arr[m], "-o", color=color, ms=4, label=nombre)
         if (~m).any():
-            # puntos enmascarados (no se grafica valor; se marca la muestra)
+
             ax.scatter(t[~m], np.zeros((~m).sum()), color="red", marker="x", s=45, zorder=5, label="enmascarado")
         if (lote.flag_outlier[:, col]).any():
             f = lote.flag_outlier[:, col] & m

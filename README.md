@@ -163,7 +163,7 @@ de consumo de etanol no modelada. **Criterios:** C1 ❌, C2 ✅, C3 ✅, C4 ✅ 
 ![LOBO RMSE](figuras/14_lobo_rmse.png)
 *Barras RMSE por método/lote.*
 
-**Experimentos secundarios (`extras_experimentos.ipynb`; `results/`, todos con datos reales):**
+**Experimentos secundarios (`results/`, todos con datos reales):**
 - **Escasez** (3/5/8/12 pts): `15_escasez.png`, `escasez.csv`. PINN no deja claramente de ganar; RF mejora con n.
 - **Extrapolación temporal** (70 % inicial → 30 % final del lote): `extrapolacion_real.csv`. RF se queda en el borde.
 - **λ** barrido 0…100 + λ=0: `18_lambda.png`, `lambda.csv`. **λ elegido por validación.**
@@ -203,7 +203,6 @@ contraste; modelos "malos". `results/analisis_errores.md`.
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 jupyter nbconvert --to notebook --execute proyecto_pinn_fermentacion.ipynb --inplace --ExecutePreprocessor.timeout=1200
-jupyter nbconvert --to notebook --execute extras_experimentos.ipynb --inplace --ExecutePreprocessor.timeout=2400
 python scripts/generar_readme_tablas.py
 python scripts/verificar_imagenes.py
 pytest -q
@@ -214,9 +213,9 @@ requiere GPU**. **Tiempo:** `results/tiempos.json` (~15–20 min CPU full; `MODO
 `figuras/` (PNG numeradas, dpi=150; `scripts/verificar_imagenes.py`). **Resultados** `results/`. **Versiones**
 `results/versiones.json` + `requirements.txt`. Nada de `data_raw/` ni >5 MB en git (`.gitignore`).
 
-**Dos notebooks.** `proyecto_pinn_fermentacion.ipynb` es el núcleo (problema, datos reales, modelo, métodos,
-LOBO real, análisis de errores y conclusiones). `extras_experimentos.ipynb` reproduce los experimentos
-secundarios (escasez, extrapolación temporal, peso físico λ, perfil de costo, fed-batch y ablación; figuras 15–21).
+**Un notebook.** `proyecto_pinn_fermentacion.ipynb` es el núcleo (problema, datos reales, modelo, métodos,
+LOBO real, análisis de errores y conclusiones). Los experimentos secundarios (escasez, extrapolación temporal,
+peso físico λ, perfil de costo, fed-batch y ablación) quedan documentados en `results/` y sus figuras 15–21.
 
 
 ## 10. Estructura del repo + créditos y referencias
@@ -230,7 +229,6 @@ AIFinalProject/
 ├── parte3.py
 ├── visualizacion.py
 ├── proyecto_pinn_fermentacion.ipynb
-├── extras_experimentos.ipynb
 ├── data/processed/fermentaciones_limpias.csv
 ├── data_raw/
 ├── figuras/

@@ -3,9 +3,9 @@
 **Proyecto final de IA · Prof. Tomás Santana · Noviembre 2026**
 [Python](https://www.python.org/) · [PyTorch](https://pytorch.org/) · NumPy · SciPy · scikit-learn · Matplotlib
 
-> **Nota honesta.** En **sintético** (verdad conocida) la PINN supera al MLP y a Random Forest, no produce
-> negativos y obedece la EDO; **en datos reales (LOBO, TU Delft) los resultados son honestos y no siempre la PINN
-> gana** (ver §6). Ninguna cifra se tipea a mano: todas salen de `results/*` generadas por el código
+> **Nota honesta.** La evaluación es **solo con datos reales de TU Delft** (LOBO, sin fuga). La PINN **no siempre
+> gana**: en RMSE la superan Random Forest, el mecanicista y el MLP; sí evita predicciones negativas y reduce la
+> violación física (ver §6). Ninguna cifra se tipea a mano: todas salen de `results/*` generadas por el código
 > (`scripts/generar_readme_tablas.py`); ver tablas en `results/readme_tablas.md`.
 
 ---
@@ -16,22 +16,17 @@ Se comparan **cuatro métodos** con la misma interfaz `fit/predict` para reconst
 **azúcar S** y **etanol P** (g/L vs h) de una fermentación alcohólica con **pocas mediciones**: ajuste
 **mecanicista** (`scipy.optimize.least_squares` sobre el modelo Monod–Luedeking–Piret), **Random Forest**, **MLP**
 y **PINN** (red neuronal informada por la física; Raissi et al. 2019), más **PINN inversa** para estimar las
-constantes cinéticas. Se evalúa en **sintético** (verdad conocida; Partes 1–2) y en **datos reales de levadura**
-(TU Delft; Parte 3, **Leave-One-Batch-Out** sin fuga).
+constantes cinéticas. Se evalúa con **datos reales de levadura** (TU Delft, **Leave-One-Batch-Out** sin fuga).
 
-**Resultado principal.**
-- *Sintético (5 % ruido, prueba única, media ± σ 5 semillas):* **PINN 0.861 ± 0.37 g/L** vs MLP 2.893 ± 1.10,
-  mecanicista 0.868 ± 0.27, Random Forest 3.992 ± 0.13; **0 % negativos**; **violación física ~0.14 vs ~2.73**;
-  `results/baseline_numbers.json`.
-- *Datos reales (LOBO B1–B4, `results/resumen.csv`):* **Random Forest 0.913 ± 0.33**, mecanicista 1.053 ± 0.38,
-  MLP 1.089 ± 0.30, **PINN 1.297 ± 0.32 g/L**. Aquí la PINN **no** gana al MLP en RMSE (criterio C1 ❌) pero sí
-  en **positividad** (0 % vs 2.95 %) y **violación física** (0.187 vs 1.19); ver veredicto §6.
+**Resultado principal (LOBO B1–B4, `results/resumen.csv`).** **Random Forest 0.913 ± 0.33**, mecanicista
+1.053 ± 0.38, MLP 1.089 ± 0.30, **PINN 1.297 ± 0.32 g/L**. La PINN **no** gana al MLP en RMSE (criterio C1 ❌)
+pero sí en **positividad** (0 % vs 2.95 %) y **violación física** (0.187 vs 1.19); ver veredicto §6.
 
 ## 2. Problema y pregunta
 
 ¿Qué método reconstruye mejor X, S, P con **pocos datos**? ¿Una **PINN** (red + **obedecer las ecuaciones
-diferenciales**) gana a un MLP puro, a Random Forest y a un ajuste mecanicista? En sintético se mide todo; en
-real, ¿qué tan bien **generaliza a lotes no vistos** (LOBO)? ¿Qué **constantes cinéticas** son **identificables**?
+diferenciales**) gana a un MLP puro, a Random Forest y a un ajuste mecanicista? ¿Qué tan bien **generaliza a
+lotes no vistos** (LOBO)? ¿Qué **constantes cinéticas** son **identificables**?
 
 **Pregunta operativa.** Con 3/5/8/12 mediciones por lote, ¿se puede reconstruir la curva completa con error
 aceptable, sin producir concentraciones negativas y respetando los balances?
@@ -51,7 +46,6 @@ Un resultado negativo bien analizado es válido; **C1 no se cumple en datos real
 
 | Dataset | Origen | # lotes | # muestras | Variables | Unidades | Verdad conocida |
 |---|---|---:|---:|---|---|---|
-| **Sintético** | `FermentationModel` (Monod–Luedeking–Piret) de este repo | 1+ | 3/5/8/12/16 | X, S, P | g/L; h | **Sí** (μmax=0.1, Ks=1, Yxs=0.12, Yps=0.45, α=0.2, β=0.2, kd=0.005; X0=2,S0=100,P0=0; 36 h; ruido 0/5 %) |
 | **Real TU Delft** | Tesis Klaverdijk, Ottens, Klijn (TU Delft) | **4 batch + 1 fed-batch** | **65** (B1=12,B2=13,B3=13,B4=13,FB=14) | X (OD660→g/L; contraste peso seco DW), S (glucosa HPLC), P (etanol HPLC) | g/L; h | **No** (referencia mecanicista para diagnóstico) |
 
 ### Enlace de descarga del dataset real
@@ -113,8 +107,8 @@ Se usan `data_raw/Chapter2/Chapter 2/{Base,Validation,Test} dataset/*_references
 
 **Modelo físico (unidades g/L, h; `FermentationModel`).**
 `μ(S)=μmax·S/(Ks+S)`; `r_g=μ·X`; `dX/dt=r_g−kd·X`; `dP/dt=α·r_g+β·X·S/(Ks+S)`; `dS/dt=−r_g/Yxs−(1/Yps)·dP/dt`.
-Integrado con **LSODA** (1e-8/1e-10); balance de masa ~1e-6; no negativos. `kd` **fijo**. Nominales sintéticos
-0.1/1/0.12/0.45/0.2/0.2/0.005. **Datos reales:** μmax nominal 0.3 (rango 0.2–0.8), X0≈0.14, S0≈21, P0≈0–0.3,
+Integrado con **LSODA** (1e-8/1e-10); balance de masa ~1e-6; no negativos. `kd` **fijo**. Valores iniciales
+nominales 0.1/1/0.12/0.45/0.2/0.2/0.005 (punto de partida del ajuste, no verdad). **Datos reales:** μmax nominal 0.3 (rango 0.2–0.8), X0≈0.14, S0≈21, P0≈0–0.3,
 t_total≈12.5, kd 0.005; aparentes Yxs~0.15/Yps~0.37 **solo** inicios/rangos. **Modelo simplificado:** sin lag,
 sin Crabtree, sin consumo de etanol, sin alimentación/fed-batch.
 
@@ -132,16 +126,10 @@ Softplus. **λ=0** = MLP.
 
 ![Arquitectura PINN](figuras/04_arquitectura_pinn.png)
 *Arquitectura: t→red→X,S,P; autograd; datos + λ·física + CI; θ entrenable (PINN inversa).*
-![Curvas entrenamiento](figuras/09_entrenamiento_pinn.png)
-*Pérdidas (datos/CI/física) + validación; mejor época; parada temprana (sintético).*
 
 ## 5. Protocolo de evaluación (sin fuga)
 
-**Sintético (Parte 2):** un lote; `train,val,train,test`; t=0 train; hiperparámetros con **3 semillas val
-(100–102)**; prueba **una vez**; semillas finales 0–4. *Lección:* **1 semilla de val es inestable** (elegir λ
-falló; corregido a 3).
-
-**Datos reales (Parte 3, `parte3.py`): Leave-One-Batch-Out** sobre B1–B4. Fold i: test=Bi, **val=B(i+1)**,
+**Datos reales (`parte3.py`): Leave-One-Batch-Out** sobre B1–B4. Fold i: test=Bi, **val=B(i+1)**,
 train=resto. **FB excluido.** **Prohibido:** mezclar lote train/test; normalizar con test; elegir hiperparámetros
 mirando test. **Normalizer solo train.** λ/arquitectura/épocas con **val + múltiples semillas**. **CI:** no hay
 t=0 → protocolo declarado **"se conoce el estado inicial"** (lote aporta su 1.ª muestra; `t'=t−t_primera`; variable
@@ -157,15 +145,7 @@ desviación entre folds y semillas.
 
 ## 6. Resultados
 
-**Sintético (Partes 1–2).** Partes condensadas en notebook §6; `results/baseline_numbers.json`. Escenario A
-PINN 0.082 vs MLP 1.709 vs RF 3.961; mecanicista 0.000. Escenario B PINN 0.861 ± 0.37 vs MLP 2.893 ± 1.10
-(mecanicista 0.868, RF 3.992); VF PINN 0.140 vs MLP 2.726; 0 % neg; ratio test/val PINN 0.73. `kd` fijo.
-![Escenario A](figuras/06_escenario_A.png)
-![Escenario B](figuras/07_escenario_B.png)
-![Positividad](figuras/08_positividad.png)
-![Residuos físicos](figuras/12_residuos_fisicos.png)
-
-**Datos reales (Parte 3, LOBO; `results/resumen.csv`, `results/lobo_por_fold.csv`; tablas `results/readme_tablas.md`).**
+**Datos reales (LOBO; `results/resumen.csv`, `results/lobo_por_fold.csv`; tablas `results/readme_tablas.md`).**
 
 | Método | RMSE medio | RMSE std | MAE medio | RMSE_norm | VF | %neg |
 |---|---:|---:|---:|---:|---:|---:|
@@ -183,10 +163,9 @@ de consumo de etanol no modelada. **Criterios:** C1 ❌, C2 ✅, C3 ✅, C4 ✅ 
 ![LOBO RMSE](figuras/14_lobo_rmse.png)
 *Barras RMSE por método/lote.*
 
-**Experimentos (Parte 3 §7; `results/`.***cada uno con figura + interpretación**):*
+**Experimentos secundarios (`extras_experimentos.ipynb`; `results/`, todos con datos reales):**
 - **Escasez** (3/5/8/12 pts): `15_escasez.png`, `escasez.csv`. PINN no deja claramente de ganar; RF mejora con n.
-- **Ruido** sintético 0/2/5/10/20 %: `16_ruido.png`, `ruido.csv`.
-- **Extrapolación** (t≤12→36 sintético; cola real): `17_extrapolacion.png`, `extrapolacion_real.csv`. RF falla.
+- **Extrapolación temporal** (70 % inicial → 30 % final del lote): `extrapolacion_real.csv`. RF se queda en el borde.
 - **λ** barrido 0…100 + λ=0: `18_lambda.png`, `lambda.csv`. **λ elegido por validación.**
 - **PINN inversa:** `20_inversa_real.png`, `19_corr_jacobiano.png`, `19b_perfil_costo.png`, `parametros_inversos.csv`.
   **Ks no identificable** (perfil plano; S no limitante); μmax–Yxs correlacionados; `kd` fijo.
@@ -202,25 +181,21 @@ de consumo de etanol no modelada. **Criterios:** C1 ❌, C2 ✅, C3 ✅, C4 ✅ 
 
 Mejor modelo **por RMSE de validación** (no test). Error abs vs tiempo por variable/lote (marcando agotamiento);
 antes/después; **3–5 ejemplos concretos** (lote, t, variable, real vs predicho) con **hipótesis causal** +
-contraste; modelos "malos". `results/analisis_errores.md`. `results/baseline_numbers.json`.
+contraste; modelos "malos". `results/analisis_errores.md`.
 ![Error temporal real](figuras/22_error_temporal_real.png)
-![Error parte 2](figuras/11_error_parte2.png)
 
 **Hipótesis** (ejemplos): salto Monod en agotamiento; lag no modelado; Crabtree/consumo etanol; error HPLC/OD→DW
 (+2.9 %); OD→peso seco; extrapolación fuera de rango / transición sin datos; desajuste (FB); B2 glucosa HPLC.
-*(Sintético Parte 1: error numérico máx ~1e-6 justo antes del agotamiento ~15.9 h; transición ~16.5 h.)*
 
 ## 8. Conclusiones honestas
 
-- **Funcionó:** mecanicista imbatible con modelo bien especificado; PINN > MLP/RF en sintético; no negativos;
-  VF menor; PINN inversa recupera lo identificable; limpieza reproducible; protocolo sin fuga + tests.
+- **Funcionó:** limpieza reproducible desde los `.xlsx`; protocolo sin fuga + tests; RF y mecanicista con buen
+  RMSE; PINN sin negativos y con VF menor; PINN inversa recupera lo identificable.
 - **No funcionó / honesto:** **C1 ❌ en datos reales** (PINN no gana RMSE a MLP/RF; λ→0 mejor val); **Ks no
   identificable**; `kd` fijo; `α,β` correlacionados; **fed-batch** no aplica; LOBO ≠ condiciones nuevas; pocos
   puntos; honesto si C1/C4 no se cumplen.
 - **Limitaciones:** pocos lotes (4); 12–13 pts; modelo simplificado (sin lag/Crabtree/consumo etanol/alimentación;
   kd fijo); CI conocida simplifica; métricas sensibles; una cepa/condición; media ± dispersión.
-- **Trabajo futuro:** **espectros Raman** densos; modelo extendido; **incertidumbre** bayesiana/ensambles; más
-  lotes/condiciones; estimar kd; CV anidada; mejor muestreo en transición.
 
 ## 9. Reproducción
 
@@ -239,9 +214,9 @@ requiere GPU**. **Tiempo:** `results/tiempos.json` (~15–20 min CPU full; `MODO
 `figuras/` (PNG numeradas, dpi=150; `scripts/verificar_imagenes.py`). **Resultados** `results/`. **Versiones**
 `results/versiones.json` + `requirements.txt`. Nada de `data_raw/` ni >5 MB en git (`.gitignore`).
 
-**Dos notebooks.** `proyecto_pinn_fermentacion.ipynb` es el núcleo (problema, datos, modelo, métodos, LOBO
-sintético + real, análisis de errores y conclusiones). `extras_experimentos.ipynb` reproduce los experimentos
-secundarios (escasez, ruido, extrapolación, peso físico λ, perfil de costo, fed-batch y ablación; figuras 15–21).
+**Dos notebooks.** `proyecto_pinn_fermentacion.ipynb` es el núcleo (problema, datos reales, modelo, métodos,
+LOBO real, análisis de errores y conclusiones). `extras_experimentos.ipynb` reproduce los experimentos
+secundarios (escasez, extrapolación temporal, peso físico λ, perfil de costo, fed-batch y ablación; figuras 15–21).
 
 
 ## 10. Estructura del repo + créditos y referencias
@@ -275,4 +250,4 @@ AIFinalProject/
 - **Monod (1949)**; **Luedeking & Piret (1959)** (cinética de etanol); muerte celular `kd`.
 - scikit-learn Random Forest; SciPy `least_squares`/`solve_ivp`; PyTorch autograd/L-BFGS.
 
-*(Ver `docs/guion_presentacion.md`; Partes 1–3 + análisis de errores + criterios; ~20 h/persona.)*
+*(Ver `docs/guion_presentacion.md`; datos reales + LOBO + análisis de errores + criterios; ~20 h/persona.)*

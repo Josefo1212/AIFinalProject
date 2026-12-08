@@ -23,10 +23,3 @@ def test_positividad_simulacion():
     y = model.simulate(t)
     assert np.all(y >= 0.0)
     assert np.all(np.isfinite(y))
-
-
-def test_no_negativos_sintetico():
-    from clases import SyntheticDataGenerator
-    g = SyntheticDataGenerator(FermentationModel(), seed=0)
-    _, y = g.sample(16, noise_level=0.2)
-    assert np.all(y >= 0.0)

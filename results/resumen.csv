@@ -3,11 +3,3 @@ Random Forest,real LOBO (B1-B4),12,0.9133,0.3343,0.6123,0.0883,,0.0
 Mecanicista,real LOBO (B1-B4),12,1.0531,0.3794,0.7276,0.0981,0.0033,0.0
 MLP,real LOBO (B1-B4),12,1.0889,0.3028,0.8026,0.1043,1.1863,2.9537
 PINN,real LOBO (B1-B4),12,1.2966,0.3211,0.9334,0.1446,0.1872,0.0
-Mecanicista,sintético A (limpio),4,0.0,0.0,0.0,,,0.0
-PINN,sintético A (limpio),4,0.0817,0.0,0.0688,,0.0789,0.0
-MLP,sintético A (limpio),4,1.7086,0.0,1.1882,,2.3145,8.3333
-Random Forest,sintético A (limpio),4,3.9605,0.0,2.4611,,,0.0
-PINN,"sintético B (5% ruido, 5 sem)",5,0.8613,0.3747,0.5468,,0.1404,0.0
-Mecanicista,"sintético B (5% ruido, 5 sem)",5,0.8677,0.2654,0.5643,,,0.0
-MLP,"sintético B (5% ruido, 5 sem)",5,2.8929,1.1496,2.3806,,2.7258,8.3333
-Random Forest,"sintético B (5% ruido, 5 sem)",5,3.9923,0.1324,2.4729,,,0.0

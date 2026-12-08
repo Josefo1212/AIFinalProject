@@ -115,50 +115,6 @@ class FermentationModel:
         return float(abs(sustrato_consumido - sustrato_contabilizado) / escala)
 
 
-class SyntheticDataGenerator:
-
-    def __init__(self, model: FermentationModel, seed: int = 42) -> None:
-        self.model = model
-        self.rng = np.random.default_rng(seed)
-
-    def clean_curve(self, n: int = 300) -> tuple[np.ndarray, np.ndarray]:
-        if n < 2:
-            raise ValueError("n debe ser al menos 2 para representar el lote.")
-        t = np.linspace(0.0, self.model.params["t_total"], n)
-        return t, self.model.simulate(t)
-
-    def sample(
-        self,
-        n_points: int,
-        noise_level: float,
-        t_max_train: float | None = None,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        if n_points < 2:
-            raise ValueError("n_points debe ser al menos 2 para incluir t=0 y el final.")
-        if noise_level < 0.0:
-            raise ValueError("noise_level no puede ser negativo.")
-        t_final = self.model.params["t_total"] if t_max_train is None else float(t_max_train)
-        if not 0.0 < t_final <= self.model.params["t_total"]:
-            raise ValueError("t_max_train debe estar en el intervalo (0, t_total].")
-
-        t = np.linspace(0.0, t_final, n_points)
-        exacta = self.model.simulate(t)
-        desviacion = noise_level * np.abs(exacta)
-        y = exacta + self.rng.normal(loc=0.0, scale=desviacion, size=exacta.shape)
-        y = np.maximum(y, 0.0)
-        y[0] = np.array([
-            self.model.params["X0"],
-            self.model.params["S0"],
-            self.model.params["P0"],
-        ])
-        return t, y
-
-
-
-
-
-
-
 class Normalizer:
 
     def __init__(

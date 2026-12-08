@@ -224,7 +224,17 @@ peso físico λ, perfil de costo, fed-batch y ablación) quedan documentados en 
 AIFinalProject/
 ├── README.md
 ├── requirements.txt  .gitignore
-├── clases.py
+├── clases/                # un módulo por clase; `__init__.py` reexporta la API
+│   ├── dispositivo.py
+│   ├── modelo.py
+│   ├── normalizador.py
+│   ├── red.py
+│   ├── entrenador.py
+│   ├── mecanicista.py
+│   ├── arbol.py
+│   ├── evaluador.py
+│   ├── particion.py
+│   └── analisis_errores.py
 ├── datos_reales.py
 ├── parte3.py
 ├── visualizacion.py

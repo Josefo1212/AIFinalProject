@@ -56,11 +56,12 @@ Un resultado negativo bien analizado es válido; **C1 no se cumple en datos real
 
 ### Enlace de descarga del dataset real
 
-**TODO: URL** — *falta el enlace exacto; no se inventa.* Archivo *"Data accompanying the PhD dissertation: Rapid
-Calibration of Raman Spectroscopy Models for Bioreactor Monitoring"*, autores **M. Klaverdijk, M. Ottens,
-M.E. Klijn, Delft University of Technology** (correspondencia M.E. Klijn). ~25 MB; contiene `README General.txt`,
-`Fermentation Overview.xlsx`, `Chapter 2–5.zip`. **Se usa solo Chapter 2**; los espectros Raman y capítulos 3–5
-**no** se cargan. **(Aportar URL/DOI exacto.)**
+**DOI [10.4121/4fbcf35e-1954-48a4-a2a3-693e19c753e7](https://doi.org/10.4121/4fbcf35e-1954-48a4-a2a3-693e19c753e7)** —
+[4TU.ResearchData](https://data.4tu.nl/datasets/4fbcf35e-1954-48a4-a2a3-693e19c753e7). Archivo *"Data accompanying
+the PhD dissertation: Rapid Calibration of Raman Spectroscopy Models for Bioreactor Monitoring"* (**M. Klaverdijk**,
+TU Delft, 2025; el artículo asociado es de Klaverdijk, Ottens & Klijn). ~25 MB; contiene `README General.txt`,
+`Fermentation Overview.xlsx`, `Chapter 2.zip`, `Chapter 3.zip`, `Chapter 4.zip`, `Chapter 5.zip`. **Se usa solo
+Chapter 2**; los espectros Raman y capítulos 3–5 **no** se cargan.
 
 **Dónde poner los datos.** Descomprimir en **`data_raw/`** (raíz; **no se sube a git**; ver `.gitignore`).
 Se usan `data_raw/Chapter2/Chapter 2/{Base,Validation,Test} dataset/*_references.xlsx` y
@@ -69,8 +70,10 @@ Se usan `data_raw/Chapter2/Chapter 2/{Base,Validation,Test} dataset/*_references
 
 > **Nota.** Este repo produce el CSV procesado desde los `.xlsx`; la limpieza repetida reproduce el mismo
 > contenido (roundtrip verificado, `RealDataLoader(verificar_contra_csv=True)`, `tests/`). Si además se provee un
-> CSV entregado, se compara y debe coincidir (1e-9); si difiere, se explica. En esta copia no venía CSV entregado. **Cita:** Klaverdijk, Ottens &
-Klijn, TU Delft, *Rapid Calibration of Raman Spectroscopy Models for Bioreactor Monitoring*; ver §10.
+> CSV entregado, se compara y debe coincidir (1e-9); si difiere, se explica. En esta copia no venía CSV entregado.
+> **Cita:** Klaverdijk, M. (2025), *Data accompanying the PhD dissertation…*, 4TU.ResearchData,
+> [doi:10.4121/4fbcf35e-1954-48a4-a2a3-693e19c753e7](https://doi.org/10.4121/4fbcf35e-1954-48a4-a2a3-693e19c753e7);
+> artículo: Klaverdijk, Ottens & Klijn, *Rapid Calibration of Raman Spectroscopy Models for Bioreactor Monitoring*.
 
 ### Preprocesado (limpieza repetida desde los `.xlsx`; `datos_reales.py::RealDataLoader`; detalle §notebook §2.2 + `results/reporte_limpieza.{md,json}`)
 
@@ -225,6 +228,7 @@ contraste; modelos "malos". `results/analisis_errores.md`. `results/baseline_num
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 jupyter nbconvert --to notebook --execute proyecto_pinn_fermentacion.ipynb --inplace --ExecutePreprocessor.timeout=1200
+jupyter nbconvert --to notebook --execute extras_experimentos.ipynb --inplace --ExecutePreprocessor.timeout=2400
 python scripts/generar_readme_tablas.py
 python scripts/verificar_imagenes.py
 pytest -q
@@ -233,8 +237,12 @@ pytest -q
 **Semillas** `SEED=42` + `torch.set_num_threads(1)` + determinismo; CPU o CUDA (`torch.cuda.is_available()`); **no
 requiere GPU**. **Tiempo:** `results/tiempos.json` (~15–20 min CPU full; `MODO_RAPIDO` más rápido). **Figuras**
 `figuras/` (PNG numeradas, dpi=150; `scripts/verificar_imagenes.py`). **Resultados** `results/`. **Versiones**
-`results/versiones.json` + `requirements.txt`. Nada de `data_raw/` ni >5 MB en git (`.gitignore`); commits
-locales; **no push**.
+`results/versiones.json` + `requirements.txt`. Nada de `data_raw/` ni >5 MB en git (`.gitignore`).
+
+**Dos notebooks.** `proyecto_pinn_fermentacion.ipynb` es el núcleo (problema, datos, modelo, métodos, LOBO
+sintético + real, análisis de errores y conclusiones). `extras_experimentos.ipynb` reproduce los experimentos
+secundarios (escasez, ruido, extrapolación, peso físico λ, perfil de costo, fed-batch y ablación; figuras 15–21).
+
 
 ## 10. Estructura del repo + créditos y referencias
 
@@ -247,6 +255,7 @@ AIFinalProject/
 ├── parte3.py
 ├── visualizacion.py
 ├── proyecto_pinn_fermentacion.ipynb
+├── extras_experimentos.ipynb
 ├── data/processed/fermentaciones_limpias.csv
 ├── data_raw/
 ├── figuras/
@@ -257,10 +266,11 @@ AIFinalProject/
 ```
 
 **Créditos / referencias.**
-- Datos reales: **Klaverdijk, Ottens & Klijn**, *Rapid Calibration of Raman Spectroscopy Models for Bioreactor
-  Monitoring*, **Delft University of Technology**; repositorio *"Data accompanying the PhD dissertation…"*;
-  **enlace pendiente `TODO: URL`** (no inventado; pedir DOI/URL). Biomasa calibrada OD660→g/L, contraste peso
-  seco; error HPLC documentado B2.
+- Datos reales: **Klaverdijk, M.** (2025), *Data accompanying the PhD dissertation "Rapid Calibration of Raman
+  Spectroscopy Models for Bioreactor Monitoring"*, **4TU.ResearchData**, Delft University of Technology,
+  [doi:10.4121/4fbcf35e-1954-48a4-a2a3-693e19c753e7](https://doi.org/10.4121/4fbcf35e-1954-48a4-a2a3-693e19c753e7).
+  Artículo asociado: **Klaverdijk, Ottens & Klijn**, *Rapid Calibration of Raman Spectroscopy Models for
+  Bioreactor Monitoring*. Biomasa calibrada OD660→g/L, contraste peso seco; error HPLC documentado B2.
 - **Raissi, Perdikaris & Karniadakis (2019)**, *Physics-Informed Neural Networks*, J. Comput. Phys.
 - **Monod (1949)**; **Luedeking & Piret (1959)** (cinética de etanol); muerte celular `kd`.
 - scikit-learn Random Forest; SciPy `least_squares`/`solve_ivp`; PyTorch autograd/L-BFGS.

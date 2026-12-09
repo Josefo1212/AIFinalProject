@@ -181,6 +181,66 @@ def graficar_curvas_entrenamiento(history: dict[str, list[float]], best_epoch: i
     return fig
 
 
+def graficar_diagnostico_entrenamiento(
+    entrenadores: dict[str, Any],
+    titulo: str = "Diagnóstico de entrenamiento",
+    nombre_archivo: str | None = None,
+) -> plt.Figure:
+    """Train vs validación (izquierda) y componentes (derecha) por modelo.
+
+    Responde a: ¿seguir entrenando o ya está sobreentrenado? La curva de
+    validación que deja de bajar (o sube) mientras train sigue bajando indica
+    sobreajuste; una ``best_epoch`` muy anterior al final confirma que la
+    parada temprana ya actuó.
+    """
+    nombres = list(entrenadores)
+    n = max(len(nombres), 1)
+    fig, axes = plt.subplots(n, 2, figsize=(13, 3.9 * n), squeeze=False)
+    for fila, nombre in enumerate(nombres):
+        tr = entrenadores[nombre]
+        h = tr.history
+        epocas = np.arange(1, len(h.get("loss", [])) + 1)
+
+        ax = axes[fila, 0]
+        if epocas.size:
+            ax.semilogy(epocas, np.maximum(np.asarray(h["datos"], float), 1e-20),
+                        color="#0072b2", lw=1.6, label="Train (datos)")
+        if len(h.get("val", [])):
+            ax.semilogy(np.asarray(h["val_epoca"], float),
+                        np.maximum(np.asarray(h["val"], float), 1e-20),
+                        color="#d55e00", lw=1.6, label="Validación")
+        best = getattr(tr, "best_epoch", None)
+        stop = getattr(tr, "stopped_epoch", None)
+        if best:
+            ax.axvline(best, color="black", ls=":", lw=1.2, label=f"Mejor época ({best})")
+        if stop:
+            ax.axvline(stop, color="#d62728", ls="--", lw=1.2, label=f"Parada temprana ({stop})")
+        ax.set_xlabel("Época"); ax.set_ylabel("MSE (normalizado)")
+        ax.set_title(f"{nombre} — train vs validación")
+        ax.legend(fontsize=7); ax.grid(True, which="both", alpha=0.3)
+
+        ax = axes[fila, 1]
+        if epocas.size:
+            ax.semilogy(epocas, np.maximum(np.asarray(h["datos"], float), 1e-20),
+                        color="#0072b2", label="Datos")
+            ax.semilogy(epocas, np.maximum(np.asarray(h["CI"], float), 1e-20),
+                        color="#009e73", label="Condición inicial")
+            fisica = np.asarray(h.get("fisica", []), float)
+            if fisica.size and np.any(fisica > 0):
+                ax.semilogy(epocas, np.maximum(fisica, 1e-20),
+                            color="#cc79a7", label="Física")
+        ax.set_xlabel("Época"); ax.set_ylabel("Pérdida")
+        ax.set_title(f"{nombre} — componentes")
+        ax.legend(fontsize=7); ax.grid(True, which="both", alpha=0.3)
+
+    if titulo:
+        fig.suptitle(titulo)
+    fig.tight_layout()
+    if nombre_archivo:
+        guardar_figura(fig, nombre_archivo)
+    return fig
+
+
 def graficar_rmse_vs_x(df, x_col: str, valor_col: str, std_col: str | None = None,
                        xlabel: str = "", ylabel: str = "RMSE medio (g/L)",
                        titulo: str = "", nombre_archivo: str | None = None,

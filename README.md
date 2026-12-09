@@ -173,6 +173,8 @@ de consumo de etanol no modelada. **Criterios:** C1 ❌, C2 ✅, C3 ✅, C4 ✅ 
 *Rejilla 3×N + puntos + curvas.*
 ![LOBO RMSE](figuras/14_lobo_rmse.png)
 *Barras RMSE por método/lote.*
+![Curvas de pérdida](figuras/23_diagnostico_entrenamiento.png)
+*Train vs validación (MLP y PINN, fold test=B1): ¿seguir entrenando o sobreentrenado? (`results/historial_entrenamiento.csv`).*
 
 **Experimentos secundarios (`results/`, todos con datos reales):**
 - **Escasez** (3/5/8/12 pts): `15_escasez.png`, `escasez.csv`. PINN no deja claramente de ganar; RF mejora con n.

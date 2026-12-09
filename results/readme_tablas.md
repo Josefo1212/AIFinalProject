@@ -1,11 +1,11 @@
 ## Tabla resumen final (results/resumen.csv)
 
-| método        | escenario                     |   n |   RMSE medio |   RMSE std |   MAE medio | RMSE_norm   | VF     |   %neg |
-|:--------------|:------------------------------|----:|-------------:|-----------:|------------:|:------------|:-------|-------:|
-| Random Forest | real LOBO (B1-B4)             |  12 |       0.9133 |     0.3343 |      0.6123 | 0.0883      | —      | 0      |
-| Mecanicista   | real LOBO (B1-B4)             |  12 |       1.0531 |     0.3794 |      0.7276 | 0.0981      | 0.0033 | 0      |
-| MLP           | real LOBO (B1-B4)             |  12 |       1.0889 |     0.3028 |      0.8026 | 0.1043      | 1.1863 | 2.9537 |
-| PINN          | real LOBO (B1-B4)             |  12 |       1.2966 |     0.3211 |      0.9334 | 0.1446      | 0.1872 | 0      |
+| método        | escenario         |   n |   RMSE medio |   RMSE std |   MAE medio |   RMSE_norm | VF     |   %neg |
+|:--------------|:------------------|----:|-------------:|-----------:|------------:|------------:|:-------|-------:|
+| Random Forest | real LOBO (B1-B4) |  12 |       0.9133 |     0.3343 |      0.6123 |      0.0883 | —      | 0      |
+| Mecanicista   | real LOBO (B1-B4) |  12 |       1.0531 |     0.3794 |      0.7276 |      0.0981 | 0.0033 | 0      |
+| MLP           | real LOBO (B1-B4) |  12 |       1.0889 |     0.3028 |      0.8026 |      0.1043 | 1.1863 | 2.9537 |
+| PINN          | real LOBO (B1-B4) |  12 |       1.2966 |     0.3211 |      0.9334 |      0.1446 | 0.1872 | 0      |
 
 ## LOBO por método (media entre folds × semillas)
 

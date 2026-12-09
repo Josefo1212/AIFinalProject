@@ -1,6 +1,6 @@
 # Guion de presentación — 12 min + 3 min de preguntas
 
-**Proyecto final IA · PINN para fermentación alcohólica · ~10–12 láminas**
+**Proyecto final IA · PINN para producción de bioetanol (fermentación alcohólica) · ~10–12 láminas**
 Estructura sugerida; `[Nombre]` para repartir; figuras referenciadas en `figuras/`. Todas las cifras salen de
 `results/*` (no tipear a mano). Estilo: español neutro, técnico-didáctico, honesto.
 
@@ -12,14 +12,14 @@ conclusiones 1 · (preguntas 3).
 ## Láminas
 
 ### Lámina 1 — Portada (0.3 min) · `[Nombre]`
-- **Mensaje:** "Reconstruir curvas de fermentación con pocos datos; ¿la física ayuda? PINN vs mecanicista vs MLP
-  vs RF; datos reales TU Delft; sin fuga; honesto."
+- **Mensaje:** "Reconstruir curvas de producción de bioetanol con pocos datos; ¿la física ayuda? PINN vs
+  mecanicista vs MLP vs RF; datos reales TU Delft; sin fuga; honesto."
 - Título, integrantes `[Nombre]`, materia, profesor, fecha. Figura opcional `figuras/00b_datos_limpios.png`.
 
 ### Lámina 2 — Problema (1.2 min)
 - **Mensaje:** "Medir todo en un biorreactor es caro; con 3–12 puntos por lote, ¿se reconstruye X, S, P? ¿No
   negativos? ¿Respeta la EDO? ¿Generaliza a un lote nuevo (LOBO)? ¿Qué parámetros son identificables?"
-- X/S/P; fermentación alcohólica; agotamiento de azúcar ~11–12 h. Criterios C1–C4.
+- X/S/P; bioetanol por fermentación alcohólica; agotamiento de azúcar ~11–12 h. Criterios C1–C4.
 - Figura `figuras/00b_datos_limpios.png`.
 
 ### Lámina 3 — Datos (1.5 min)

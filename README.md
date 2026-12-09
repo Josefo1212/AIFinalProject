@@ -1,4 +1,6 @@
-# PINN para reconstruir fermentaciones alcohólicas con pocos datos
+# PINN para reconstruir la producción de bioetanol con pocos datos
+
+**Fermentación alcohólica de glucosa con levadura · reconstrucción de biomasa, azúcar y etanol**
 
 **Proyecto final de IA · Prof. Tomás Santana · Noviembre 2026**
 [Python](https://www.python.org/) · [PyTorch](https://pytorch.org/) · NumPy · SciPy · scikit-learn · Matplotlib
@@ -13,10 +15,19 @@
 ## 1. Título + resumen
 
 Se comparan **cuatro métodos** con la misma interfaz `fit/predict` para reconstruir las curvas de **biomasa X**,
-**azúcar S** y **etanol P** (g/L vs h) de una fermentación alcohólica con **pocas mediciones**: ajuste
+**azúcar S** y **etanol P** (g/L vs h) de la **producción de bioetanol** mediante fermentación alcohólica de
+glucosa con levadura, con **pocas mediciones**: ajuste
 **mecanicista** (`scipy.optimize.least_squares` sobre el modelo Monod–Luedeking–Piret), **Random Forest**, **MLP**
 y **PINN** (red neuronal informada por la física; Raissi et al. 2019), más **PINN inversa** para estimar las
 constantes cinéticas. Se evalúa con **datos reales de levadura** (TU Delft, **Leave-One-Batch-Out** sin fuga).
+
+**Contexto de aplicación.** El bioetanol es un biocombustible renovable que se obtiene por fermentación
+alcohólica de azúcares con levadura. En el seguimiento de un biorreactor las mediciones son caras y espaciadas
+(HPLC, peso seco, diluciones), así que reconstruir la curva completa con 3–12 puntos ahorra analítica y permite
+anticipar el agotamiento del azúcar y el final de la producción de etanol. Para que esa reconstrucción sea
+usable en operación debe cumplir dos condiciones: concentraciones no negativas y coherencia con los balances;
+ambas se evalúan aquí (C2 y C3). El estudio es a **escala de laboratorio** (batch y fed-batch), no una planta
+industrial.
 
 **Resultado principal (LOBO B1–B4, `results/resumen.csv`).** **Random Forest 0.913 ± 0.33**, mecanicista
 1.053 ± 0.38, MLP 1.089 ± 0.30, **PINN 1.297 ± 0.32 g/L**. La PINN **no** gana al MLP en RMSE (criterio C1 ❌)
